@@ -63,7 +63,7 @@ func TestHelpSearch_typingFindsAndHighlights(t *testing.T) {
 	if !strings.Contains(body, hv.currentMatchTag()+"Zebra") {
 		t.Errorf("first match not marked as current:\n%s", body)
 	}
-	if !strings.Contains(body, "[::r]zebra") {
+	if !strings.Contains(body, hv.matchTag()+"zebra") {
 		t.Errorf("other matches not highlighted:\n%s", body)
 	}
 	first := lineOf(hv, "Zebra mail", 0)
@@ -178,7 +178,7 @@ func TestHelpSearch_keptAcrossRelayout(t *testing.T) {
 	if s := hv.SearchStatus(); !strings.Contains(s, "2/3") {
 		t.Fatalf("after relayout: %q", s)
 	}
-	if !strings.Contains(hv.body.GetText(false), "[::r]") {
+	if !strings.Contains(hv.body.GetText(false), hv.matchTag()) {
 		t.Error("highlights lost on relayout")
 	}
 }
@@ -215,5 +215,19 @@ func TestHelpSearch_inTheApp(t *testing.T) {
 	}
 	if !strings.Contains(screen, "Compose") {
 		t.Errorf("the match is not on screen:\n%s", screen)
+	}
+}
+
+// Matches are drawn in the theme's search_match colour, on the background.
+func TestHelpSearch_matchUsesSearchMatchColour(t *testing.T) {
+	hv, _ := searchHelp(t)
+	helpRune(hv, '/')
+	helpType(hv, "zebra")
+	want := "[" + hv.colors.ColorName("background") + ":" + hv.colors.ColorName("search_match") + ":-]"
+	if hv.matchTag() != want {
+		t.Errorf("matchTag = %q, want %q", hv.matchTag(), want)
+	}
+	if !strings.Contains(hv.body.GetText(false), want+"zebra") {
+		t.Error("a match is not drawn in search_match")
 	}
 }

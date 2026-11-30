@@ -16,3 +16,4 @@ colors:
   flash_err:    "#dc322f"
   warn:         "#b58900"
   heading:      "#b58900"
+  search_match: "#b58900"

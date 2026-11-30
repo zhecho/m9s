@@ -42,14 +42,14 @@ func TestRaw_HOpensRawPage(t *testing.T) {
 	if page := frontPage(ra); page != pageRaw {
 		t.Fatalf("front page = %q, want raw", page)
 	}
-	if text := ra.raw.GetText(false); !strings.Contains(text, "Subject: VIVACOM e-Faktura\n\nbody") {
+	if text := ra.raw.text.GetText(true); !strings.Contains(text, "Subject: VIVACOM e-Faktura\n\nbody") {
 		t.Errorf("text = %q", text)
 	}
 	if want := fmt.Sprintf(" raw: VIVACOM e-Faktura (%d B) ", len(vivacomRaw)); ra.raw.GetTitle() != want {
 		t.Errorf("title = %q, want %q", ra.raw.GetTitle(), want)
 	}
-	if ra.uiApp.GetFocus() != tview.Primitive(ra.raw) {
-		t.Error("the raw page must take focus")
+	if ra.uiApp.GetFocus() != tview.Primitive(ra.raw.text) {
+		t.Error("the raw page's text must take focus")
 	}
 }
 
@@ -76,15 +76,15 @@ func TestRaw_qReturnsWhereItWasOpened(t *testing.T) {
 func TestRaw_showsTextLiterally(t *testing.T) {
 	ra, _ := rawApp(t, "X-Tag: [red]alert[-] [::b]x [\"id\"]\r\n\r\nb\r\n")
 	sendRune(ra, 'H')
-	if text := ra.raw.GetText(false); !strings.Contains(text, `X-Tag: [red]alert[-] [::b]x ["id"]`) {
-		t.Errorf("text = %q", text)
+	if rows := strings.Join(drawRaw(t, ra, 120, 10), "\n"); !strings.Contains(rows, `X-Tag: [red]alert[-] [::b]x ["id"]`) {
+		t.Errorf("screen:\n%s", rows)
 	}
 }
 
 func TestRaw_crlfShownAsLines(t *testing.T) {
 	ra, _ := rawApp(t, "A: 1\r\nB: 2\r\n\r\nx\ry\r\n")
 	sendRune(ra, 'H')
-	if text := ra.raw.GetText(false); strings.Contains(text, "\r") || !strings.Contains(text, "A: 1\nB: 2\n\nx\ny") {
+	if text := ra.raw.text.GetText(true); strings.Contains(text, "\r") || !strings.Contains(text, "A: 1\nB: 2\n\nx\ny") {
 		t.Errorf("text = %q", text)
 	}
 }
@@ -92,7 +92,7 @@ func TestRaw_crlfShownAsLines(t *testing.T) {
 func TestRaw_invalidUTF8Replaced(t *testing.T) {
 	ra, _ := rawApp(t, "Subject: \xC8\xE2\r\n\r\nb\r\n") // windows-1251 "Ив", sent as 8bit
 	sendRune(ra, 'H')
-	if text := ra.raw.GetText(false); !strings.Contains(text, "�") {
+	if text := ra.raw.text.GetText(true); !strings.Contains(text, "�") {
 		t.Errorf("text = %q, want the bad bytes as U+FFFD", text)
 	}
 }
@@ -209,7 +209,7 @@ func TestRaw_bigMessageOpensFast(t *testing.T) {
 	if d := time.Since(start); d > 2*time.Second {
 		t.Fatalf("opening a %d-byte message took %s", len(raw), d)
 	}
-	text := ra.raw.GetText(false)
+	text := ra.raw.text.GetText(true)
 	if len(text) > rawShown+200 {
 		t.Errorf("shown %d bytes, want at most about %d", len(text), rawShown)
 	}
@@ -269,5 +269,15 @@ func TestRaw_pendingDroppedOnFailure(t *testing.T) {
 	ra.bodyArrived(ra.manager.Active(), ra.currentFolder, env, mail.ParseMessage(env, []byte(vivacomRaw)))
 	if page := frontPage(ra); page != pageMain {
 		t.Errorf("front page = %q: the raw page opened unasked", page)
+	}
+}
+
+// A last row ending in an open "[" (no final line break) is shown whole:
+// tview holds back such a tail as the start of a colour tag.
+func TestRaw_lastRowEndingInOpenBracketShown(t *testing.T) {
+	ra, _ := rawApp(t, "A: 1\r\n\r\nsee [abc")
+	sendRune(ra, 'H')
+	if rows := strings.Join(drawRaw(t, ra, 120, 10), "\n"); !strings.Contains(rows, "see [abc") {
+		t.Errorf("screen:\n%s", rows)
 	}
 }

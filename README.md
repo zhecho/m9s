@@ -374,7 +374,9 @@ Roles a theme leaves out keep the `solarized-dark` colour. `ui.colors` overrides
 single roles on top of whichever theme is active. Roles: `background`, `foreground`,
 `unread`, `selected_bg`, `selected_fg`, `accent`, `dim`, `header_bg`, `header_fg`,
 `statusbar_bg`, `label`, `border`, `flash_ok`, `flash_err`, `warn` (log warnings),
-`heading` (yellow: the top bar's labels, the logo and the keys in `:help`). Values are `#rrggbb`,
+`heading` (yellow: the top bar's labels, the logo and the keys in `:help`),
+`search_match` (yellow: the matches of a `/` search on the raw page and in
+`:help`). Values are `#rrggbb`,
 a colour name (`red`, `navy`, …) or `default`.
 
 An unknown theme, unknown role or invalid colour does not stop m9s: the default is
@@ -985,8 +987,16 @@ the window (lines are not wrapped); `q` or `esc` goes back to where you pressed
 headers always among it, and ends with `… 4.0 MB more not shown (the whole
 message is in the local copy)`. The text is shown as written (a `[` in a header stays
 a `[`); bytes that are not UTF-8, as in an old 8-bit header, show as `�`.
-Select with the mouse to copy, as anywhere: handy for writing a
-[mail rule](#mail-rules) from a header. While the message is still loading
+`/` searches it as `:help` does: as you type, every match is coloured (the
+`search_match` colour of the theme, yellow by default; set it with
+`ui.colors: {search_match: "#ff8800"}`; with more than 1,000 matches, the
+1,000 around the one you are on), the one you are on in `accent`, and a line
+under the text counts them all (`/list-id  1/2`). `enter` keeps the search,
+`n`/`N` go to the next/previous match, `esc` clears it (a second `esc` closes
+the page); lower case matches any case, a capital letter matches case
+exactly. While you type, `q` is a letter. On a message over 64 KB the search
+runs once you pause typing. Select with the mouse to copy, as anywhere: handy
+for writing a [mail rule](#mail-rules) from a header. While the message is still loading
 the bottom row says `Loading raw message…` and the page opens when it
 arrives (if a dialog or the `:` `/` prompt is open by then, it does not cover
 it: the bottom row says `Raw message ready: press H`); a message m9s has no content for (an offline conversation) says

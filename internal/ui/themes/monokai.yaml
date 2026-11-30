@@ -16,3 +16,4 @@ colors:
   flash_err:    "#f92672"
   warn:         "#e6db74"
   heading:      "#e6db74"
+  search_match: "#e6db74"

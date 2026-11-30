@@ -100,3 +100,31 @@ func TestResolveTheme_badOverridesWarnAndAreIgnored(t *testing.T) {
 		t.Error("unknown role should not be added")
 	}
 }
+
+func TestTheme_searchMatchDefaults(t *testing.T) {
+	want := map[string]string{
+		"solarized-dark": "#b58900", "solarized-light": "#b58900", "dracula": "#f1fa8c",
+		"gruvbox-dark": "#fabd2f", "monokai": "#e6db74", "nord": "#ebcb8b",
+	}
+	for name, c := range want {
+		s, warns := ui.ResolveTheme(name, "", nil)
+		if got := s.Colors["search_match"]; got != c || len(warns) != 0 {
+			t.Errorf("%s: search_match = %q (warnings %v), want %q", name, got, warns, c)
+		}
+	}
+	s, warns := ui.ResolveTheme("", "", map[string]string{"search_match": "#ff8800"})
+	if s.Colors["search_match"] != "#ff8800" || len(warns) != 0 {
+		t.Errorf("override: %q, warnings %v", s.Colors["search_match"], warns)
+	}
+}
+
+func TestTheme_userThemeWithoutSearchMatchKeepsDefault(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "mine.yaml"), []byte("name: mine\ncolors:\n  background: \"#101010\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := ui.ResolveTheme("mine", dir, nil)
+	if got := s.Colors["search_match"]; got != "#b58900" {
+		t.Errorf("search_match = %q, want the default #b58900", got)
+	}
+}

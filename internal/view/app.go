@@ -209,7 +209,11 @@ func NewRootApp(uiApp *ui.App, cfg *config.Config, manager *mail.Manager,
 	ra.maillist.SetMarksChangedFunc(ra.refreshMailListTitle)
 	ra.preview = NewPreviewView(uiApp.Skin)
 	ra.reader = NewReaderView(uiApp.Skin, ra.closeReader)
-	ra.raw = NewRawView(uiApp.Skin, ra.closeRaw)
+	// The timer fires off the UI goroutine: the search runs back on it, and
+	// the screen is drawn after.
+	ra.raw = NewRawView(uiApp.Skin, ra.closeRaw, func(d time.Duration, fn func()) {
+		ra.debounce(d, func() { ra.onUI(fn) })
+	})
 	ra.logView = ra.buildLogView()
 	ra.logPagePanel = newLogPanel(ra.logView.TextView, uiApp.Skin)
 	ra.help = NewHelpView(uiApp.Skin, ra.closeHelp)

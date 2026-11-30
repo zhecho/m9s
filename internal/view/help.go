@@ -290,14 +290,8 @@ type HelpView struct {
 	tagged  []string // body rows as drawn, before search highlights
 	onClose func()
 
-	// The / search: what is typed, its hits, the one shown, and where the
-	// view was when the search began.
-	status               *tview.TextView
-	statusShown, typing  bool
-	query                string
-	matches              []helpMatch
-	current              int
-	originRow, originCol int
+	// textSearch is the / search over body (its status row under it).
+	textSearch
 }
 
 // NewHelpView builds the help window. onClose runs on q or Esc.
@@ -307,8 +301,22 @@ func NewHelpView(skin *ui.Skin, onClose func()) *HelpView {
 		skin:    skin,
 		logo:    tview.NewTextView(),
 		body:    tview.NewTextView(),
-		status:  tview.NewTextView(),
 		onClose: onClose,
+	}
+	hv.textSearch = textSearch{
+		colors:    skin,
+		view:      hv.body,
+		status:    tview.NewTextView(),
+		rows:      func() ([]string, []string) { return hv.plain, hv.tagged },
+		viewWidth: func() int { return hv.width },
+		showRow: func(show bool) {
+			if show {
+				hv.Flex.AddItem(hv.status, 1, 0, false)
+			} else {
+				hv.Flex.RemoveItem(hv.status)
+			}
+		},
+		moved: func(matchLeads bool) { hv.textLeads, hv.matchLeads = true, matchLeads },
 	}
 	hv.SetBorder(true)
 	hv.SetBorderPadding(0, 0, 1, 1)
