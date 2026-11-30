@@ -77,6 +77,7 @@ func run(cmd *cobra.Command, args []string) error {
 		defer lf.Close()
 		defer followLog(lf, time.Second)() // m9s commands' lines, as they come
 	}
+	defer watchDumpSignal(instance.StateDir())() // m9s dump: a debug dump, m9s keeps running
 
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
@@ -182,6 +183,7 @@ func run(cmd *cobra.Command, args []string) error {
 	rootView.SetLayoutStatePath(config.DefaultLayoutStatePath())
 	rootView.SetConfigPath(cfgPath)
 	rootView.SetReadme(readme)
+	setDumpState(func() string { return rootView.DebugState(dumpUIWait) })
 	if mailStore != nil {
 		restoreSharedBodies(mailStore) // before the rules read them
 		rootView.SetStore(mailStore)   // start from what is already on disk

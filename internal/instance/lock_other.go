@@ -27,3 +27,6 @@ func StateDir() string {
 func Acquire(dir string) (release func(), err error) {
 	return func() {}, os.MkdirAll(dir, 0o700)
 }
+
+// Running is 0 off Unix: there is no lock to tell.
+func Running(dir string) int { return 0 }

@@ -1155,7 +1155,8 @@ reach a folder of another account, switch account first. `:help` opens a
 window listing every shortcut (with your own bindings), as `?` does, with
 this README below them (`j`/`k` scroll); `q` or `esc` closes it. `:config` edits the config file (see below). `:rules`
 applies the account's [mail rules](#mail-rules) to the open folder. `:q` or `:quit`
-quits. `esc` cancels.
+quits. `esc` cancels; so does clicking a pane, which closes the prompt
+without running the command.
 
 ### `/` filter
 
@@ -1171,7 +1172,9 @@ so nothing that does not match is shown or acted on.
 
 `enter` keeps the filter and moves to the mail list; the server is not asked
 (that is `\`). `esc` — in the prompt, or later in the mail list — clears the
-filter. It is dropped when you open another folder or account. Gmail's All
+filter. Clicking a pane closes the prompt and keeps the filter, as `enter`
+does, with focus where you clicked. It is dropped when you open another
+folder or account. Gmail's All
 Mail, which is listed live rather than kept locally, filters only the
 conversations it shows.
 
@@ -1456,6 +1459,7 @@ Gmail's filters, Outlook's rules or IMAP servers offer.
 | `m9s login <account>` | Store a password in the Keychain, or sign a Gmail / Microsoft account in |
 | `m9s logout <account>` | Remove the Keychain passwords, or sign a Gmail / Microsoft account out |
 | `m9s send -a <account> --to … --subject …` | Send a test email |
+| `m9s dump` | Make the running m9s write a debug dump, for when it stops answering keys |
 | `m9s completion <shell>` | Print a shell completion script (`bash`, `zsh`, `fish`, `powershell`) |
 | `m9s --version` | Print the version |
 
@@ -1511,6 +1515,38 @@ m9s send --account gmail --to recipient@example.com --subject "Test" --body "Hel
 
 `--account` / `-a` defaults to the first account; `--to` and `--subject` are
 required.
+
+### `m9s dump`
+
+When m9s stops answering keys, run `m9s dump` in another terminal. The running
+m9s writes a debug dump and keeps running; `dump` prints the file's path:
+
+```text
+$ m9s dump
+/Users/you/.local/state/m9s/m9s-dump-20261130-091500.txt
+```
+
+The file (next to the log, private to you) starts with what the screen holds,
+then has the stack of every goroutine, as a crash would print them:
+
+```text
+== screen ==
+front page:    main
+dialogs:       none
+focus:         mail list
+prompt:        closed
+filter:        "bob"
+…
+== goroutines ==
+goroutine 1 [select]: …
+```
+
+If the screen does not answer within 2 seconds, the dump says so (`the UI
+goroutine did not answer within 2s: it is blocked`), and the stacks show
+where. The log (`l`) gets a line `debug dump written to …`. `kill -USR1
+<pid>` does the same as `m9s dump`. `dump` signals only the m9s that holds
+the lock (`m9s.lock`), never a process that reused an old pid. An m9s older
+than v1.8.1 has no dump and is ended by the signal. macOS and Linux only.
 
 ## Local Draft Storage
 

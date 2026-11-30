@@ -62,6 +62,23 @@ func Acquire(dir string) (release func(), err error) {
 	return func() { f.Close() }, nil
 }
 
+// Running is the pid of the m9s holding the lock in dir, 0 when none runs.
+// The lock, not the pid written in it, decides, so a pid left by an m9s
+// that ended (and perhaps reused by another program) is never reported.
+func Running(dir string) int {
+	path := filepath.Join(dir, "m9s.lock")
+	f, err := os.Open(path)
+	if err != nil {
+		return 0
+	}
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err == nil {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		return 0 // nobody holds it
+	}
+	return readPID(path)
+}
+
 // readPID reads the pid the lock holder wrote; 0 when there is none.
 func readPID(path string) int {
 	data, err := os.ReadFile(path)

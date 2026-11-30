@@ -315,6 +315,7 @@ func (ra *RootApp) wireFocusCallbacks() {
 	inactiveTitleColor := ra.uiApp.Skin.Color("header_fg")
 
 	ra.folders.SetFocusFunc(func() {
+		ra.abandonPrompt() // a click moved focus here from an open prompt
 		ra.folders.SetTitle(" [::b]FOLDERS[::-] ")
 		ra.folders.SetTitleColor(tcell.NewRGBColor(255, 255, 0))
 		ra.setPane(paneFolders)
@@ -325,6 +326,7 @@ func (ra *RootApp) wireFocusCallbacks() {
 	})
 
 	ra.maillist.SetFocusFunc(func() {
+		ra.abandonPrompt() // a click moved focus here from an open prompt
 		ra.maillist.SetTitle(" [::b]" + tview.Escape(ra.maillist.TitleText()) + "[::-] ")
 		ra.maillist.SetTitleColor(tcell.NewRGBColor(255, 255, 0))
 		ra.markSelectedSeen()
@@ -336,6 +338,7 @@ func (ra *RootApp) wireFocusCallbacks() {
 	})
 
 	ra.preview.SetFocusFunc(func() {
+		ra.abandonPrompt() // a click moved focus here from an open prompt
 		ra.preview.SetTitle(" [::b]PREVIEW[::-] ")
 		ra.preview.SetTitleColor(tcell.NewRGBColor(255, 255, 0))
 		ra.setPane(panePreview)
@@ -539,6 +542,20 @@ func (ra *RootApp) closePrompt(focus tview.Primitive) {
 	ra.uiApp.SetFocus(focus)
 }
 
+// abandonPrompt closes a prompt that focus left without Enter or Esc (a
+// click on a pane): a filter keeps what was typed, a command or a server
+// search is not run, and focus stays where it went. Without it the prompt
+// row stayed and every global key (q, l, …) was held for it.
+func (ra *RootApp) abandonPrompt() {
+	if !ra.promptOpen || ra.uiApp.GetFocus() == tview.Primitive(ra.prompt) {
+		return
+	}
+	ra.promptOpen = false
+	ra.promptHost.RemoveItem(ra.prompt)
+	ra.refreshHints()
+	ra.refreshMailListTitle()
+}
+
 // startFilter opens the / prompt. The mail list narrows as the user types;
 // Enter keeps the filter and moves to the list; Esc clears it. The server
 // is never asked: \ does that (startServerSearch).
@@ -659,7 +676,9 @@ func (ra *RootApp) wireKeys() {
 			ra.uiApp.Pages.HasPage(pageMovePicker) || ra.uiApp.Pages.HasPage(pageParentPicker) {
 			return event
 		}
-		// Likewise while the : or / prompt is open: typing q types a q.
+		// Likewise while the : or / prompt is open: typing q types a q. A
+		// prompt focus has left is closed first.
+		ra.abandonPrompt()
 		if ra.promptOpen {
 			return event
 		}

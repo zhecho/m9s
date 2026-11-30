@@ -79,3 +79,31 @@ func TestStateDir_followsXDG(t *testing.T) {
 		t.Errorf("StateDir without XDG = %q", got)
 	}
 }
+
+// Running names the lock holder only while it holds the lock: the pid left
+// in the file afterwards is not reported.
+func TestRunning_onlyWhileLocked(t *testing.T) {
+	dir := t.TempDir()
+	if pid := Running(dir); pid != 0 {
+		t.Fatalf("Running with no lock file = %d, want 0", pid)
+	}
+	release, err := Acquire(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pid := Running(dir); pid != os.Getpid() {
+		t.Errorf("Running while locked = %d, want %d", pid, os.Getpid())
+	}
+	release()
+	if pid := Running(dir); pid != 0 {
+		t.Errorf("Running after release = %d, want 0 (the pid stays in the file)", pid)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "m9s.lock")); err != nil {
+		t.Fatalf("lock file: %v", err)
+	}
+	if again, err := Acquire(dir); err != nil {
+		t.Errorf("Acquire after Running = %v: Running must not keep the lock", err)
+	} else {
+		again()
+	}
+}
