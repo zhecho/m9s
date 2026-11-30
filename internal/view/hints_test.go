@@ -64,8 +64,9 @@ func TestPaneHints(t *testing.T) {
 	km, _ := ui.LoadKeyMap("")
 
 	folders := paneHints(km, paneFolders, false)
-	if len(folders) != 1 || !hasHint(folders, "enter", "Open") {
-		t.Errorf("folder pane hints = %+v, want exactly enter/Open", folders)
+	if len(folders) != 5 || !hasHint(folders, "enter", "Open") || !hasHint(folders, "n", "New folder") ||
+		!hasHint(folders, "e", "Rename") || !hasHint(folders, "d", "Delete") || !hasHint(folders, "r", "Rules") {
+		t.Errorf("folder pane hints = %+v, want enter/Open, n/New folder, e/Rename, d/Delete, r/Rules", folders)
 	}
 
 	for _, pane := range []paneKind{paneMailList, panePreview} {

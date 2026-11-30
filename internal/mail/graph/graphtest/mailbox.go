@@ -404,7 +404,7 @@ func (f *Fake) mailboxHandler(w http.ResponseWriter, r *http.Request, body []byt
 		f.mu.Unlock()
 		writeJSON(w, http.StatusOK, out)
 	case key(0) == "mailFolders":
-		f.folders(w, r, seg[1:])
+		f.folders(w, r, seg[1:], body)
 	case key(0) == "messages":
 		f.messages(w, r, seg[1:], body)
 	case key(0) == "sendMail" && len(seg) == 1 && r.Method == http.MethodPost:
@@ -432,9 +432,9 @@ func (f *Fake) mailboxHandler(w http.ResponseWriter, r *http.Request, body []byt
 	}
 }
 
-func (f *Fake) folders(w http.ResponseWriter, r *http.Request, seg []string) {
+func (f *Fake) folders(w http.ResponseWriter, r *http.Request, seg []string, body []byte) {
 	if r.Method != http.MethodGet {
-		writeErr(w, http.StatusMethodNotAllowed, "MethodNotAllowed")
+		f.changeFolder(w, r, seg, body)
 		return
 	}
 	f.mu.Lock()
@@ -482,6 +482,96 @@ func (f *Fake) folders(w http.ResponseWriter, r *http.Request, seg []string) {
 	default:
 		f.mu.Unlock()
 		writeErr(w, http.StatusNotFound, "ResourceNotFound")
+	}
+}
+
+// changeFolder serves creating (POST mailFolders, POST …/childFolders),
+// renaming (PATCH), moving (POST …/move) and deleting (DELETE) a folder.
+func (f *Fake) changeFolder(w http.ResponseWriter, r *http.Request, seg []string, body []byte) {
+	var in struct{ DisplayName, DestinationID string }
+	if len(body) > 0 && json.Unmarshal(body, &in) != nil {
+		writeErr(w, http.StatusBadRequest, "ErrorInvalidRequest")
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	taken := func(parent, name, except string) bool {
+		for _, fl := range f.mb.folders {
+			if fl.parent == parent && fl.id != except && strings.EqualFold(fl.name, name) {
+				return true
+			}
+		}
+		return false
+	}
+	create := func(parent string) {
+		if in.DisplayName == "" {
+			writeErr(w, http.StatusBadRequest, "ErrorInvalidRequest")
+			return
+		}
+		if taken(parent, in.DisplayName, "") {
+			writeErr(w, http.StatusConflict, "ErrorFolderExists")
+			return
+		}
+		id := f.mb.addFolder(parent, in.DisplayName, "")
+		writeJSON(w, http.StatusCreated, f.mb.folderJSON(f.mb.folder(id)))
+	}
+	if len(seg) == 0 && r.Method == http.MethodPost {
+		create("")
+		return
+	}
+	var fl *folder
+	if len(seg) > 0 {
+		fl = f.mb.folder(seg[0])
+	}
+	if fl == nil {
+		writeErr(w, http.StatusNotFound, "ErrorFolderNotFound")
+		return
+	}
+	switch {
+	case len(seg) == 2 && seg[1] == "childFolders" && r.Method == http.MethodPost:
+		create(fl.id)
+	case len(seg) == 1 && r.Method == http.MethodPatch:
+		if taken(fl.parent, in.DisplayName, fl.id) {
+			writeErr(w, http.StatusConflict, "ErrorFolderExists")
+			return
+		}
+		fl.name = in.DisplayName
+		writeJSON(w, http.StatusOK, f.mb.folderJSON(fl))
+	case len(seg) == 2 && seg[1] == "move" && r.Method == http.MethodPost:
+		dest := in.DestinationID
+		if dest == "msgfolderroot" {
+			dest = ""
+		} else if d := f.mb.folder(dest); d != nil {
+			dest = d.id
+		} else {
+			writeErr(w, http.StatusNotFound, "ErrorFolderNotFound")
+			return
+		}
+		if taken(dest, fl.name, fl.id) {
+			writeErr(w, http.StatusConflict, "ErrorFolderExists")
+			return
+		}
+		fl.parent = dest
+		writeJSON(w, http.StatusCreated, f.mb.folderJSON(fl))
+	case len(seg) == 1 && r.Method == http.MethodDelete:
+		gone := map[string]bool{fl.id: true}
+		for changed := true; changed; { // its subfolders go too
+			changed = false
+			for _, c := range f.mb.folders {
+				if gone[c.parent] && !gone[c.id] {
+					gone[c.id], changed = true, true
+				}
+			}
+		}
+		f.mb.folders = slices.DeleteFunc(f.mb.folders, func(c *folder) bool { return gone[c.id] })
+		for mid, m := range f.mb.msgs {
+			if gone[m.FolderID] {
+				delete(f.mb.msgs, mid)
+			}
+		}
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		writeErr(w, http.StatusMethodNotAllowed, "MethodNotAllowed")
 	}
 }
 

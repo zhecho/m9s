@@ -2,9 +2,11 @@ package sync_test
 
 import (
 	"context"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zhecho/m9s/internal/mail"
 	"github.com/zhecho/m9s/internal/mail/gmail/gmailtest"
@@ -269,5 +271,42 @@ func TestGmailAllMail_foldersFallbackKeepsAllMail(t *testing.T) {
 	fs, _ := h.eng.Folders(context.Background())
 	if !slices.Contains(folderNamesOf(fs), msync.GmailAllMail) {
 		t.Errorf("folders after a failed label read = %v, want All Mail", folderNamesOf(fs))
+	}
+}
+
+// All Mail's live listing says when it ends, so the view can show it as
+// work under way until then; no other folder has one.
+func TestGmailAllMail_listingReportsItsEnd(t *testing.T) {
+	h := newGmail(t, fourThreads)
+	h.synced()
+	release := make(chan struct{})
+	h.f.Handle(threadsPath, func(w http.ResponseWriter, r *http.Request) {
+		<-release
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"threads":[]}`))
+	})
+	live, ok := msync.Account(h.eng).(msync.LiveLister)
+	if !ok {
+		t.Fatal("the Gmail engine does not report live listings")
+	}
+	if ch := live.Listing(msync.GmailAllMail); ch != nil {
+		t.Fatal("a listing is reported before any was asked for")
+	}
+	h.eng.FetchHeaders(context.Background(), msync.GmailAllMail, 1, 50)
+	ch := live.Listing(msync.GmailAllMail)
+	if ch == nil {
+		t.Fatal("no listing reported while one runs")
+	}
+	if live.Listing("INBOX") != nil {
+		t.Error("INBOX reports a live listing")
+	}
+	close(release)
+	select {
+	case <-ch:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the listing's channel was not closed when it ended")
+	}
+	if live.Listing(msync.GmailAllMail) != nil {
+		t.Error("a listing is still reported after it ended")
 	}
 }

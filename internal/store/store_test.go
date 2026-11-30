@@ -474,6 +474,62 @@ func TestSharedBodyVisibleFromEveryLabel(t *testing.T) {
 	}
 }
 
+// The rules ask for a Gmail body by its label first: a shared body must be
+// found that way, and the asking must not mark it as not downloaded.
+func TestSharedBodyByLabelKeepsItDownloaded(t *testing.T) {
+	s, _ := open(t)
+	must(t, s.AddMessages("acct", "INBOX", []*mail.Envelope{gmailEnv("a", "t", 1)}))
+	must(t, s.PutBody("acct", "", "a", []byte("raw a")))
+
+	if raw, ok := s.Body("acct", "INBOX", "a"); !ok || string(raw) != "raw a" {
+		t.Errorf("Body by label = %q, %v; want the shared body", raw, ok)
+	}
+	if raw, ok := s.Body("acct", "", "a"); !ok || string(raw) != "raw a" {
+		t.Errorf("Body shared after asking by label = %q, %v", raw, ok)
+	}
+	missing, err := s.MissingBodies("acct", "INBOX")
+	must(t, err)
+	if len(missing) != 0 {
+		t.Errorf("missing bodies = %v, want none: the shared body is on disk", missing)
+	}
+}
+
+// An older m9s marked shared bodies as not downloaded when the rules asked
+// for them by label; the file is still on disk, so they are marked again.
+func TestRestoreSharedBodies_marksRowsWhoseSharedFileIsOnDisk(t *testing.T) {
+	s, dir := open(t)
+	must(t, s.AddMessages("acct", "INBOX", []*mail.Envelope{gmailEnv("a", "t", 1), gmailEnv("b", "u", 2)}))
+	must(t, s.AddMessages("acct", "Work", []*mail.Envelope{gmailEnv("a", "t", 1)}))
+	must(t, s.AddMessages("imap", "INBOX", envs(7)))
+	must(t, s.PutBody("acct", "", "a", []byte("raw a")))
+	must(t, s.PutBody("acct", "", "b", []byte("raw b")))
+	must(t, s.PutBody("imap", "INBOX", "7", []byte("raw 7")))
+	must(t, os.Remove(filepath.Join(dir, "acct", "b.eml"))) // b's body is really gone
+	if _, err := s.db.Exec("UPDATE messages SET has_body = 0"); err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := s.RestoreSharedBodies()
+	must(t, err)
+	if n != 2 {
+		t.Errorf("restored %d rows, want 2 (a in INBOX and Work)", n)
+	}
+	for _, f := range []string{"INBOX", "Work"} {
+		if raw, ok := s.Body("acct", f, "a"); !ok || string(raw) != "raw a" {
+			t.Errorf("%s: Body(a) = %q, %v after restore", f, raw, ok)
+		}
+	}
+	if missing, _ := s.MissingBodies("acct", "INBOX"); !reflect.DeepEqual(missing, []string{"b"}) {
+		t.Errorf("missing = %v, want [b]: its file is gone", missing)
+	}
+	if missing, _ := s.MissingBodies("imap", "INBOX"); !reflect.DeepEqual(missing, []string{"7"}) {
+		t.Errorf("imap missing = %v, want [7]: per-folder bodies are left to Body", missing)
+	}
+	if n, _ := s.RestoreSharedBodies(); n != 0 {
+		t.Errorf("second restore marked %d rows, want 0", n)
+	}
+}
+
 func TestSharedBodySurvivesRemoveFromOneLabel(t *testing.T) {
 	s, dir := open(t)
 	must(t, s.AddMessages("acct", "INBOX", []*mail.Envelope{gmailEnv("a", "t", 1)}))

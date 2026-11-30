@@ -125,7 +125,7 @@ func (ra *RootApp) startSearch(text, keepID string) {
 	if wait != "" {
 		status += " (about " + strings.TrimPrefix(wait, "~") + ")"
 	}
-	ra.uiApp.StatusBar.Info(status)
+	t := ra.task(status)
 	// The title says so at once; the rows stay the folder's until the answer.
 	ra.maillist.SetSearch(text)
 	ra.maillist.SetSearchInfo(kind, 0, false, false)
@@ -140,7 +140,10 @@ func (ra *RootApp) startSearch(text, keepID string) {
 			res.Rows, err = srv.Search(context.Background(), folder.Name, text)
 			res.Total = len(res.Rows)
 		}
-		ra.searchDeliver(func() { ra.searchPageArrived(seq, acct, folder, text, keepID, res, err) })
+		ra.searchDeliver(func() {
+			t.Done() // the answer is on screen, or no longer wanted
+			ra.searchPageArrived(seq, acct, folder, text, keepID, res, err)
+		})
 	}()
 }
 
@@ -195,13 +198,16 @@ func (ra *RootApp) loadMoreSearch() {
 	kind, wait := searchKindOf(acct), searchWait(acct)
 	ra.maillist.SetSearchBusy(withWait("loading more…", wait), false)
 	ra.refreshMailListTitle()
+	label := fmt.Sprintf("loading more %s results…", kind)
 	if wait != "" {
-		ra.uiApp.StatusBar.Info(fmt.Sprintf("loading more %s results… (about %s)", kind, strings.TrimPrefix(wait, "~")))
+		label += " (about " + strings.TrimPrefix(wait, "~") + ")"
 	}
+	t := ra.task(label)
 	seq, cursor, text := ra.searchSeq, s.next, s.query
 	go func() {
 		res, err := ps.SearchPage(context.Background(), f.Name, text, cursor)
 		ra.onUI(func() {
+			t.Done()
 			if seq != ra.searchSeq || ra.search != s {
 				return
 			}

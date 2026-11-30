@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	gosync "sync"
 	"testing"
 	"time"
@@ -59,6 +60,10 @@ type mockClient struct {
 	expungeUID       uint32
 	expungeAllFolder string
 	expungeErr       error
+
+	// folder changes: "create X", "rename X Y", "delete X"; adminErr fails them
+	adminCalls []string
+	adminErr   error
 }
 
 func newMock(folders []*mail.Folder) *mockClient { return &mockClient{foldersResp: folders} }
@@ -133,7 +138,9 @@ func (m *mockClient) Close() error {
 	return nil
 }
 func (m *mockClient) Folders(_ context.Context) ([]*mail.Folder, error) {
-	return m.foldersResp, m.foldersErr
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.foldersResp), m.foldersErr
 }
 func (m *mockClient) FetchHeaders(_ context.Context, _ string, _, _ int) ([]*mail.Envelope, error) {
 	return nil, nil
@@ -220,6 +227,52 @@ func (m *mockClient) Move(_ context.Context, srcFolder string, uid uint32, dstFo
 func (m *mockClient) ExpungeAll(_ context.Context, folder string) (int, error) {
 	m.expungeAllFolder = folder
 	return 0, nil
+}
+
+func (m *mockClient) CreateMailbox(_ context.Context, name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.adminCalls = append(m.adminCalls, "create "+name)
+	if m.adminErr != nil {
+		return m.adminErr
+	}
+	delim := "/"
+	if len(m.foldersResp) > 0 && m.foldersResp[0].Delimiter != "" {
+		delim = m.foldersResp[0].Delimiter
+	}
+	m.foldersResp = append(m.foldersResp, &mail.Folder{Name: name, Delimiter: delim})
+	return nil
+}
+
+func (m *mockClient) RenameMailbox(_ context.Context, old, name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.adminCalls = append(m.adminCalls, "rename "+old+" "+name)
+	if m.adminErr != nil {
+		return m.adminErr
+	}
+	for i, f := range m.foldersResp {
+		cp := *f
+		switch {
+		case f.Name == old:
+			cp.Name = name
+		case f.Delimiter != "" && strings.HasPrefix(f.Name, old+f.Delimiter):
+			cp.Name = name + strings.TrimPrefix(f.Name, old)
+		}
+		m.foldersResp[i] = &cp
+	}
+	return nil
+}
+
+func (m *mockClient) DeleteMailbox(_ context.Context, name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.adminCalls = append(m.adminCalls, "delete "+name)
+	if m.adminErr != nil {
+		return m.adminErr
+	}
+	m.foldersResp = slices.DeleteFunc(slices.Clone(m.foldersResp), func(f *mail.Folder) bool { return f.Name == name })
+	return nil
 }
 
 func (m *mockClient) Expunge(_ context.Context, folder string, uid uint32) error {

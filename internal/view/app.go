@@ -17,6 +17,7 @@ import (
 	"github.com/zhecho/m9s/internal/draft"
 	"github.com/zhecho/m9s/internal/mail"
 	smtpadapter "github.com/zhecho/m9s/internal/mail/smtp"
+	"github.com/zhecho/m9s/internal/rules"
 	"github.com/zhecho/m9s/internal/store"
 	msync "github.com/zhecho/m9s/internal/sync"
 	"github.com/zhecho/m9s/internal/ui"
@@ -33,12 +34,14 @@ const folderHoverDelay = 150 * time.Millisecond
 
 // RootApp wires all views and owns application state.
 type RootApp struct {
-	uiApp      *ui.App
-	cfg        *config.Config
-	manager    *mail.Manager
-	engines    map[string]msync.Account
-	draftStore *draft.Store
-	sendFn     func(smtpadapter.Draft, string, string)
+	uiApp       *ui.App
+	cfg         *config.Config
+	manager     *mail.Manager
+	engines     map[string]msync.Account
+	rules       *rules.Runner // sorts mail by the accounts' rules; nil without a local copy
+	rulesCancel func()        // ends the runner's work
+	draftStore  *draft.Store
+	sendFn      func(smtpadapter.Draft, string, string)
 
 	// store is the local mail copy: a folder's list is painted from it at
 	// once and refreshed when the server answers. mirror is how far each
@@ -66,16 +69,17 @@ type RootApp struct {
 
 	labelPicker *LabelPicker // the open L picker, if any
 
-	folders    *FolderView
-	maillist   *MailListView
-	preview    *PreviewView
-	reader     *ReaderView
-	logView    *logPaneView
-	logPage    *tview.Flex // the log page: the / prompt row on demand, then logView
-	help       *HelpView
-	helpReturn tview.Primitive // focus to give back when help closes
-	logReturn  tview.Primitive // focus to give back when the log closes
-	movePicker *FolderPicker   // the m folder picker while it is open
+	folders      *FolderView
+	maillist     *MailListView
+	preview      *PreviewView
+	reader       *ReaderView
+	logView      *logPaneView
+	logPage      *tview.Flex // the log page: the / prompt row on demand, then logView
+	help         *HelpView
+	helpReturn   tview.Primitive // focus to give back when help closes
+	logReturn    tview.Primitive // focus to give back when the log closes
+	movePicker   *FolderPicker   // the m folder picker while it is open
+	parentPicker *FolderPicker   // the n window while it is open
 
 	configPath string             // the config file :config edits; "" disables it
 	editFile   func(string) error // runs the editor on a file (tests replace it)
@@ -93,7 +97,10 @@ type RootApp struct {
 	// status is the last connection state reported per account; pane is the
 	// focused pane, which decides the header's last hint column.
 	status map[string]msync.AccountStatus
-	pane   paneKind
+	// reconnecting holds the busy task of a reconnect the user asked for,
+	// per account, until the account connects or fails again (UI goroutine).
+	reconnecting map[string]*ui.Task
+	pane         paneKind
 
 	// server is each account's remote server, as its engine reported it.
 	server map[string]string
@@ -607,6 +614,8 @@ func (ra *RootApp) runCommand(text string, accounts []string, folders []*mail.Fo
 		ra.showHelp()
 	case cmdConfig:
 		ra.editConfig()
+	case cmdRules:
+		ra.runRules(ra.currentFolder)
 	}
 }
 
@@ -647,7 +656,7 @@ func (ra *RootApp) wireKeys() {
 		// This prevents Tab/keys from escaping to other panes.
 		if ra.uiApp.Pages.HasPage("send-modal") || ra.uiApp.Pages.HasPage("delete-modal") || ra.uiApp.Pages.HasPage("label-picker") ||
 			ra.uiApp.Pages.HasPage(pageAttachPicker) || ra.uiApp.Pages.HasPage(pageAttachDir) ||
-			ra.uiApp.Pages.HasPage(pageMovePicker) {
+			ra.uiApp.Pages.HasPage(pageMovePicker) || ra.uiApp.Pages.HasPage(pageParentPicker) {
 			return event
 		}
 		// Likewise while the : or / prompt is open: typing q types a q.
@@ -826,7 +835,17 @@ func (ra *RootApp) wireKeys() {
 		case ui.ActionCompose:
 			ra.launchEditor(smtpadapter.Draft{From: ra.selfAddress()})
 			return nil
+		case ui.ActionNewFolder:
+			if ra.uiApp.GetFocus() != tview.Primitive(ra.folders) {
+				return event // only the Folders pane makes folders
+			}
+			ra.newFolder()
+			return nil
 		case ui.ActionReply:
+			if ra.uiApp.GetFocus() == tview.Primitive(ra.folders) {
+				ra.runRules(ra.folders.SelectedFolder()) // r on a folder: apply the rules to it
+				return nil
+			}
 			if ra.currentMsg != nil {
 				ra.startReply(ra.currentMsg, false)
 			}
@@ -863,17 +882,24 @@ func (ra *RootApp) syncAll() {
 	eng, hasEngine := ra.engines[acct.Name]
 	if st, known := ra.status[acct.Name]; known && st.State == msync.StateFailed {
 		if hasEngine {
+			if ra.reconnecting == nil {
+				ra.reconnecting = make(map[string]*ui.Task)
+			}
+			if ra.reconnecting[acct.Name] == nil {
+				ra.reconnecting[acct.Name] = ra.task("reconnecting…")
+			}
 			eng.Retry()
-			ra.uiApp.StatusBar.Info("Reconnecting…")
 		}
 		return
 	}
 	if !hasEngine {
 		return
 	}
-	ra.uiApp.StatusBar.Info("Syncing...")
+	t := ra.task("syncing…")
 	go func() {
+		defer t.Done()
 		eng.SyncAll(context.Background())
+		t.Done()
 		ra.uiApp.QueueUpdateDraw(func() {
 			ra.uiApp.StatusBar.Info("Sync complete")
 		})
@@ -1056,23 +1082,56 @@ func (ra *RootApp) onFolderSelected(f *mail.Folder) {
 			go eng.RefreshBadge(context.Background(), f.Name)
 		}
 	}
-	go ra.loadEnvelopes(ra.manager.Active(), f)
+	acct := ra.manager.Active()
+	var live msync.LiveLister
+	if acct != nil {
+		live, _ = ra.engines[acct.Name].(msync.LiveLister)
+	}
+	t := ra.task("opening " + f.Name + "…")
+	go ra.loadEnvelopesThen(acct, f, func() {
+		var done <-chan struct{}
+		if live != nil {
+			done = live.Listing(f.Name) // All Mail: listed live, after this
+		}
+		if done == nil {
+			t.Done()
+			return
+		}
+		t.Set("listing " + f.Name + "…")
+		go func() {
+			<-done
+			t.Done()
+		}()
+	})
 }
 
 // loadEnvelopes fetches f's message list for acct. It runs off the UI
 // goroutine, so the account is captured by the caller rather than read here.
 func (ra *RootApp) loadEnvelopes(acct *mail.Account, f *mail.Folder) {
+	ra.loadEnvelopesThen(acct, f, nil)
+}
+
+// loadEnvelopesThen is loadEnvelopes calling fetched, if set, once the
+// list has arrived (or failed), before it goes on screen — also when there
+// is nothing to fetch.
+func (ra *RootApp) loadEnvelopesThen(acct *mail.Account, f *mail.Folder, fetched func()) {
+	if fetched == nil {
+		fetched = func() {}
+	}
 	if acct == nil {
+		fetched()
 		return
 	}
 	eng, ok := ra.engines[acct.Name]
 	if !ok {
+		fetched()
 		return
 	}
 	if lister, ok := eng.(msync.Lister); ok {
 		filter, limit, gen := ra.list.snapshot()
 		rows, total, err := lister.List(context.Background(), f.Name, store.ListQuery{Filter: filter, Limit: limit})
 		if !errors.Is(err, msync.ErrNotListable) {
+			fetched()
 			if err != nil {
 				ra.onUI(func() { ra.fetchFailed(acct.Name, "fetch failed", err) })
 				return
@@ -1087,6 +1146,7 @@ func (ra *RootApp) loadEnvelopes(acct *mail.Account, f *mail.Folder) {
 		}
 	}
 	envelopes, err := eng.FetchHeaders(context.Background(), f.Name, 1, store.ListSize)
+	fetched()
 	if err != nil {
 		ra.uiApp.QueueUpdateDraw(func() { ra.fetchFailed(acct.Name, "fetch failed", err) })
 		return
@@ -1258,10 +1318,13 @@ func (ra *RootApp) loadBody(acct *mail.Account, folder *mail.Folder, env *mail.E
 		return
 	}
 	if th, ok := eng.(msync.Threads); ok && conv && env.ThreadID != "" {
-		ra.loadConversation(acct, folder, eng, th, env, markSeen, gen)
+		ra.loadConversation(acct, folder, eng, th, env, markSeen, gen) // shows its own task
 		return
 	}
+	t := ra.task("loading message…")
+	defer t.Done()
 	msg, err := eng.FetchBody(context.Background(), folder.Name, env.ID)
+	t.Done() // here, or not coming: showing it and marking it read are not waited for
 	if err != nil {
 		ra.uiApp.QueueUpdateDraw(func() { ra.bodyFailed(acct, env, err) })
 		return
@@ -1359,8 +1422,11 @@ func (ra *RootApp) markSelectedUnread() bool {
 	}
 	ra.setRead(env, false)
 	id, name := env.ID, folder.Name
+	t := ra.task("marking unread…")
 	go func() {
+		defer t.Done()
 		err := eng.SetFlags(context.Background(), name, id, []string{`\Seen`}, false)
+		t.Done()
 		if err == nil {
 			eng.RefreshBadge(context.Background(), name)
 		}
@@ -1517,13 +1583,20 @@ func (ra *RootApp) runEditor(d smtpadapter.Draft, localID, supersede string) {
 // the message open in the server's Drafts folder.
 func (ra *RootApp) editSelected() {
 	acct := ra.manager.Active()
-	if acct == nil || ra.draftStore == nil {
+	if acct == nil {
 		return
 	}
 	if ra.uiApp.GetFocus() == tview.Primitive(ra.folders) {
 		if dm := ra.folders.SelectedDraft(); dm != nil {
-			ra.editLocalDraft(acct, dm.ID)
+			if ra.draftStore != nil {
+				ra.editLocalDraft(acct, dm.ID)
+			}
+			return
 		}
+		ra.renameFolder()
+		return
+	}
+	if ra.draftStore == nil {
 		return
 	}
 	if !ra.inDraftsFolder() || ra.currentMsg == nil {
@@ -1538,11 +1611,13 @@ func (ra *RootApp) editSelected() {
 	}
 	// The row is a message; the draft holding it has an id of its own (the
 	// one our local drafts remember). Ask which, off the UI goroutine.
-	ra.uiApp.StatusBar.Info("Opening draft…")
+	t := ra.task("opening draft…")
 	go func() {
+		defer t.Done()
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		copyID, err := dc.DraftCopyOf(ctx, envID)
+		t.Done()
 		ra.uiApp.QueueUpdateDraw(func() {
 			if err != nil {
 				ui.AppLog.Warn("[draft] which draft holds message %s: %v", envID, err)
@@ -1662,11 +1737,16 @@ func (ra *RootApp) syncAfterKeep(acctName string, upload bool, done string) {
 		return
 	}
 	acct, folder := ra.manager.Active(), ra.currentFolder
+	var t *ui.Task
+	if upload {
+		t = ra.task("saving draft to the server…")
+	}
 	go func() {
 		ctx := context.Background()
 		var uploadErr error
 		if upload {
 			uploadErr = eng.SyncDrafts(ctx)
+			t.Done() // the sync after it is the background's
 		}
 		eng.SyncAll(ctx)
 		if acct != nil && folder != nil && acct.Name == acctName {
@@ -1762,8 +1842,11 @@ func (ra *RootApp) confirmEmptyTrash(acct *mail.Account, eng msync.Account, fold
 			if label != "Delete All Forever" {
 				return
 			}
+			t := ra.task("emptying " + name + "…")
 			go func() {
+				defer t.Done()
 				removed, err := eng.EmptyTrash(context.Background())
+				t.Done()
 				ra.uiApp.QueueUpdateDraw(func() {
 					if err != nil {
 						ui.AppLog.Error(`[delete] error emptying %q: %v`, name, err)
@@ -1789,13 +1872,14 @@ func (ra *RootApp) deleteMessage() {
 	if acct == nil {
 		return
 	}
-	// In the folder pane d acts on what the cursor is on: a local draft is
-	// deleted; on a folder there is nothing to delete (and the previewed
-	// message is not what the user is pointing at).
+	// In the folder pane d acts on what the cursor is on: a local draft or
+	// a folder (never the previewed message).
 	if ra.uiApp.GetFocus() == tview.Primitive(ra.folders) {
 		if dm := ra.folders.SelectedDraft(); dm != nil {
 			ra.deleteDraft(acct, *dm)
+			return
 		}
+		ra.deleteFolder()
 		return
 	}
 	eng, ok := ra.engines[acct.Name]
@@ -1836,8 +1920,11 @@ func (ra *RootApp) deleteMessage() {
 				default:
 					return
 				}
+				t := ra.task("deleting forever…")
 				go func() {
+					defer t.Done()
 					err := eng.PermanentDelete(context.Background(), folder.Name, id)
+					t.Done()
 					ra.uiApp.QueueUpdateDraw(func() {
 						if err != nil {
 							ui.AppLog.Error(`[delete] error permanently deleting %q: %v`, subject, err)
@@ -1860,8 +1947,11 @@ func (ra *RootApp) deleteMessage() {
 			fmt.Sprintf("Move %q to Deleted Items?", subject),
 			[]string{"Delete", "Cancel"},
 			func() {
+				t := ra.task("moving to " + eng.TrashFolderName() + "…")
 				go func() {
+					defer t.Done()
 					err := eng.MoveToTrash(context.Background(), folder.Name, id)
+					t.Done()
 					ra.uiApp.QueueUpdateDraw(func() {
 						if err != nil {
 							ui.AppLog.Error(`[delete] error moving %q: %v`, subject, err)
@@ -1916,8 +2006,11 @@ func (ra *RootApp) deleteDraft(acct *mail.Account, dm draft.Meta) {
 		ra.uiApp.SetFocus(ra.folders)
 		ra.uiApp.StatusBar.Info("Draft deleted")
 		if copyID := dm.SyncedID; copyID != "" && hasEngine {
+			t := ra.task("deleting the draft's server copy…")
 			go func() {
+				defer t.Done()
 				err := eng.TrashDraftCopy(context.Background(), copyID)
+				t.Done()
 				ra.uiApp.QueueUpdateDraw(func() {
 					if err != nil {
 						ui.AppLog.Error(`[delete] error removing server copy of draft %q: %v`, subject, err)
@@ -1990,9 +2083,12 @@ func (ra *RootApp) sendDraft(draft smtpadapter.Draft, draftID, acctName string) 
 		})
 		return
 	}
+	t := ra.task("sending…")
 	go func() {
+		defer t.Done()
 		msg, err := eng.Send(context.Background(), draft)
 		if err != nil {
+			t.Done()
 			ra.uiApp.QueueUpdateDraw(func() { ra.uiApp.StatusBar.Error(sendFailureText(err)) })
 			return
 		}
@@ -2008,6 +2104,7 @@ func (ra *RootApp) sendDraft(draft smtpadapter.Draft, draftID, acctName string) 
 			}
 		}
 		sentFolder, saveErr := ra.saveSentCopy(resolvedAcctName, smtpadapter.SentCopy(msg, draft))
+		t.Done()
 		ra.uiApp.QueueUpdateDraw(func() {
 			if ra.folders != nil {
 				ra.folders.RefreshDrafts() // the sent draft must leave Local Drafts on screen too
@@ -2221,6 +2318,10 @@ func (ra *RootApp) handleStatus(st msync.AccountStatus) {
 		ra.status = make(map[string]msync.AccountStatus)
 	}
 	ra.status[st.AccountName] = st
+	if t := ra.reconnecting[st.AccountName]; t != nil && st.State != msync.StateConnecting {
+		t.Done() // the reconnect asked for is over, either way
+		delete(ra.reconnecting, st.AccountName)
+	}
 
 	switch st.State {
 	case msync.StateConnecting:
@@ -2255,6 +2356,7 @@ func (ra *RootApp) handleFolders(e msync.FoldersUpdated) {
 	if err := ra.store.PutFolders(e.AccountName, e.Folders); err != nil {
 		ui.AppLog.Warn("[%s] folder list not remembered for next time: %v", e.AccountName, err)
 	}
+	ra.kickRules(e.AccountName) // the folders rules move to may be known now
 	if !ra.isActiveAccount(e.AccountName) {
 		return
 	}
@@ -2278,6 +2380,7 @@ func (ra *RootApp) handleFolders(e msync.FoldersUpdated) {
 // of the last run, and the active one its INBOX. Call before the UI runs.
 func (ra *RootApp) SetStore(st *store.Store) {
 	ra.store = st
+	ra.startRules(st)
 	for _, acct := range ra.manager.All() {
 		if ra.folders.Folders(acct.Name) != nil {
 			continue // the server's own list is already here
@@ -2326,6 +2429,7 @@ func (ra *RootApp) SetLayoutStatePath(path string) {
 
 // Stop stops the application and removes the pages written for the browser.
 func (ra *RootApp) Stop() {
+	ra.stopRules()
 	ra.browser.cleanup()
 	ra.uiApp.Stop()
 }

@@ -3,6 +3,7 @@ package graph
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/url"
 )
 
@@ -93,4 +94,37 @@ func (c *Client) Folders(ctx context.Context) ([]Folder, error) {
 		}
 	}
 	return out, nil
+}
+
+// CreateFolder makes a folder called name under parentID ("" = top level).
+func (c *Client) CreateFolder(ctx context.Context, parentID, name string) (Folder, error) {
+	path := "/me/mailFolders"
+	if parentID != "" {
+		path += "/" + url.PathEscape(parentID) + "/childFolders"
+	}
+	var f apiFolder
+	if err := c.sendJSON(ctx, http.MethodPost, path, map[string]string{"displayName": name}, &f, false); err != nil {
+		return Folder{}, err
+	}
+	return Folder{ID: f.ID, ParentID: parentID, DisplayName: f.DisplayName}, nil
+}
+
+// RenameFolder gives folder id a new display name.
+func (c *Client) RenameFolder(ctx context.Context, id, name string) error {
+	return c.sendJSON(ctx, http.MethodPatch, "/me/mailFolders/"+url.PathEscape(id), map[string]string{"displayName": name}, nil, true)
+}
+
+// MoveFolder puts folder id under parentID ("" = top level), with its
+// subfolders and mail.
+func (c *Client) MoveFolder(ctx context.Context, id, parentID string) error {
+	if parentID == "" {
+		parentID = "msgfolderroot"
+	}
+	return c.sendJSON(ctx, http.MethodPost, "/me/mailFolders/"+url.PathEscape(id)+"/move",
+		map[string]string{"destinationId": parentID}, nil, false)
+}
+
+// DeleteFolder removes folder id (Outlook keeps it in Deleted Items).
+func (c *Client) DeleteFolder(ctx context.Context, id string) error {
+	return c.sendJSON(ctx, http.MethodDelete, "/me/mailFolders/"+url.PathEscape(id), nil, nil, true)
 }

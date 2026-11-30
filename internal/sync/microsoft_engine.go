@@ -69,6 +69,7 @@ var (
 	_ ServerSearch = (*MicrosoftEngine)(nil)
 	_ StoreKeeper  = (*MicrosoftEngine)(nil)
 	_ polledAPI    = (*MicrosoftEngine)(nil)
+	_ FolderAdmin  = (*MicrosoftEngine)(nil)
 )
 
 // NewMicrosoftEngine creates the engine of a Microsoft account. api must
@@ -159,11 +160,12 @@ func (e *MicrosoftEngine) loadFolders(ctx context.Context) ([]*mail.Folder, erro
 		all = append(all, f)
 	}
 	slices.SortStableFunc(all, func(a, b *mail.Folder) int { return ranks[a] - ranks[b] })
-	applied := applyFolderConfig(&e.cfg.Folders, all)
+	fc := e.cfg.FolderSettings()
+	applied := ShownFolders(&fc, all)
 	cats, catErr := e.api.MasterCategories(ctx)
 
 	e.mu.Lock()
-	e.folders, e.idOf, e.nameOf = applied, idOf, nameOf
+	e.folders, e.all, e.idOf, e.nameOf = applied, all, idOf, nameOf
 	for name, st := range status {
 		e.status[name] = st
 	}
@@ -400,7 +402,7 @@ func (noArchiveError) Is(target error) bool { return target == ErrNoArchiveFolde
 // ArchiveFolderName is the folder Archive moves mail to: folders.archive
 // from the config, else Outlook's Archive; "" when there is none.
 func (e *MicrosoftEngine) ArchiveFolderName() string {
-	if name := strings.TrimSpace(e.cfg.Folders.Archive); name != "" {
+	if name := strings.TrimSpace(e.cfg.FolderSettings().Archive); name != "" {
 		return name
 	}
 	if e.folderID(msArchive) != "" {

@@ -101,3 +101,29 @@ accounts:
 		t.Errorf("Exclude: want [Spam], got %v", fc.Exclude)
 	}
 }
+
+func TestFolderSettings_copyAndRace(t *testing.T) {
+	a := &config.Account{}
+	a.SetFolderSettings(config.FolderConfig{Include: []config.FolderEntry{{Name: "A"}}})
+	got := a.FolderSettings()
+	got.Include[0].Name = "Z"
+	if name := a.FolderSettings().Include[0].Name; name != "A" {
+		t.Fatalf("a copy's change reached the account: %q", name)
+	}
+	done := make(chan struct{})
+	for i := 0; i < 50; i++ {
+		go func(i int) {
+			defer func() { done <- struct{}{} }()
+			for j := 0; j < 100; j++ {
+				if i%2 == 0 {
+					a.SetFolderSettings(config.FolderConfig{Include: []config.FolderEntry{{Name: "B"}}})
+				} else {
+					_ = a.FolderSettings().Include
+				}
+			}
+		}(i)
+	}
+	for i := 0; i < 50; i++ {
+		<-done
+	}
+}

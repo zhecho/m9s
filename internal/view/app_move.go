@@ -54,8 +54,11 @@ func (ra *RootApp) starSelected() bool {
 		done = "Starred"
 	}
 	name, id := folder.Name, env.ID
+	t := ra.task(doingOf(done))
 	go func() {
+		defer t.Done()
 		err := eng.SetFlags(context.Background(), name, id, []string{`\Flagged`}, on)
+		t.Done()
 		ra.uiApp.QueueUpdateDraw(func() {
 			if err != nil {
 				ui.AppLog.Error("[%s] star failed: %v", acct.Name, err)
@@ -333,10 +336,12 @@ func (ra *RootApp) runOnMarked(tag string, acct *mail.Account, eng msync.Account
 	}
 	ra.bulkBusy = true
 	total := ra.countText(acct, folder, len(envs))
-	ra.uiApp.StatusBar.Info(bulkDoing(tag, total))
+	ui.AppLog.Info("[%s] %s", acct.Name, bulkDoing(tag, total))
+	t := ra.task(bulkDoing(tag, total))
 	var reached atomic.Int64 // messages tried so far, done or failed
-	stopProgress := ra.bulkProgress(acct, tag, total, &reached)
+	stopProgress := ra.bulkProgress(acct, tag, total, &reached, t)
 	go func() {
+		defer t.Done()
 		errs := run(context.Background(), envs, func(n int) { reached.Add(int64(n)) })
 		var doneIDs []string
 		var firstErr error
@@ -353,6 +358,7 @@ func (ra *RootApp) runOnMarked(tag string, acct *mail.Account, eng msync.Account
 			doneIDs = append(doneIDs, env.ID)
 		}
 		stopProgress()
+		t.Done()
 		ra.onUI(func() {
 			ra.bulkBusy = false
 			if !keep {
@@ -482,7 +488,7 @@ const bulkProgressLog = 10
 // bulkProgress shows, every tick until stop is called, how many of total a
 // bulk action has reached ("Deleting 120 of 465 messages…"), and logs it
 // every bulkProgressLog ticks.
-func (ra *RootApp) bulkProgress(acct *mail.Account, tag, total string, reached *atomic.Int64) (stop func()) {
+func (ra *RootApp) bulkProgress(acct *mail.Account, tag, total string, reached *atomic.Int64, task *ui.Task) (stop func()) {
 	tick := ra.bulkTick
 	if tick <= 0 {
 		tick = time.Second
@@ -498,16 +504,10 @@ func (ra *RootApp) bulkProgress(acct *mail.Account, tag, total string, reached *
 			case <-t.C:
 			}
 			msg := bulkDoing(tag, thousands(int(reached.Load()))+" of "+total)
-			logIt := n%bulkProgressLog == 0
-			ra.onUI(func() {
-				if !ra.bulkBusy { // finished meanwhile: the result is on screen
-					return
-				}
-				ra.uiApp.StatusBar.Progress(msg)
-				if logIt {
-					ui.AppLog.Info("[%s] %s", acct.Name, msg)
-				}
-			})
+			task.Set(msg) // after Done (finished meanwhile) it does nothing
+			if n%bulkProgressLog == 0 {
+				ui.AppLog.Info("[%s] %s", acct.Name, msg)
+			}
 		}
 	}()
 	return func() { close(done) }
@@ -526,6 +526,8 @@ func bulkDoing(tag, what string) string {
 		return "Marking " + what + " unread…"
 	case "star":
 		return "Changing the star on " + what + "…"
+	case "rules":
+		return "Applying rules to " + what + "…"
 	}
 	return "Working on " + what + "…"
 }

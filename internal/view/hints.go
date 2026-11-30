@@ -51,12 +51,16 @@ func paneHints(km ui.KeyMap, pane paneKind, canEdit bool) []ui.KeyHint {
 	}
 	if pane == paneFolders {
 		hints = []ui.KeyHint{{Key: "enter", Desc: "Open"}}
-		if canEdit {
-			hints = append(hints,
+		if canEdit { // a local draft
+			return append(hints,
 				ui.KeyHint{Key: km.KeyFor(ui.ActionEdit), Desc: "Edit"},
 				ui.KeyHint{Key: km.KeyFor(ui.ActionDelete), Desc: "Delete"})
 		}
-		return hints
+		return append(hints,
+			ui.KeyHint{Key: km.KeyFor(ui.ActionNewFolder), Desc: "New folder"},
+			ui.KeyHint{Key: km.KeyFor(ui.ActionEdit), Desc: "Rename"},
+			ui.KeyHint{Key: km.KeyFor(ui.ActionDelete), Desc: "Delete"},
+			ui.KeyHint{Key: km.KeyFor(ui.ActionReply), Desc: "Rules"})
 	}
 	hints = []ui.KeyHint{
 		{Key: km.KeyFor(ui.ActionReply), Desc: "Reply"},

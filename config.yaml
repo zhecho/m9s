@@ -12,6 +12,16 @@ accounts:
       starttls: true
       user: me@gmail.com
       password_cmd: "pass email/gmail"
+    # rules:                  # sort new Inbox mail (r in the Folders pane: a whole folder)
+    #   - name: newsletters
+    #     when:
+    #       - headers: [From, List-Id]
+    #         regex: '(?i)substack\.com|@news\.'
+    #     move: Newsletters
+    #   - name: junk
+    #     when:
+    #       - any: '(?i)casino'
+    #     delete: true        # to Trash
   # - name: work
   #   imap:
   #     host: mail.company.com

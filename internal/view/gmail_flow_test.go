@@ -366,3 +366,19 @@ func TestGmailFlow_restingAsksGmailOnceForThatRow(t *testing.T) {
 		t.Errorf("%d threads.get requests, want one for the row the cursor rests on", n)
 	}
 }
+
+// Moving through conversations stored locally shows nothing in the busy
+// cell: they come from the local copy, and the check with Gmail after the
+// cursor rests is not something the user waits for.
+func TestGmailFlow_storedConversationsShowNoBusySign(t *testing.T) {
+	h := threeStoredConversations(t, time.Hour)
+	h.ra.uiApp.StatusBar.SetBusyTiming(0, time.Millisecond)
+	h.key('j')
+	h.eventually("second conversation previewed", func() bool {
+		return strings.Contains(h.ra.preview.GetText(true), "body of two")
+	})
+	time.Sleep(20 * time.Millisecond)
+	if got := h.ra.uiApp.StatusBar.BusyText(); got != "" {
+		t.Errorf("busy = %q while previewing a stored conversation", got)
+	}
+}

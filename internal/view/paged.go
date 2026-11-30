@@ -171,9 +171,11 @@ func (ra *RootApp) loadMore() {
 		return
 	}
 	filter, _, gen := ra.list.snapshot()
+	t := ra.task("loading more messages…")
 	go func() {
 		rows, _, err := lister.List(context.Background(), f.Name, store.ListQuery{Filter: filter, Offset: loaded, Limit: store.ListSize})
 		ra.onUI(func() {
+			t.Done()
 			ra.list.endMore()
 			if !ra.list.current(gen) || !ra.isCurrent(acct, f) {
 				return
@@ -213,10 +215,11 @@ func (ra *RootApp) selectAll() {
 		return
 	}
 	filter, _, gen := ra.list.snapshot()
-	ra.uiApp.StatusBar.Info("selecting…")
+	t := ra.task("selecting…")
 	go func() {
 		rows, _, err := lister.List(context.Background(), f.Name, store.ListQuery{Filter: filter})
 		ra.onUI(func() {
+			t.Done()
 			if !ra.list.current(gen) || !ra.isCurrent(acct, f) {
 				return
 			}

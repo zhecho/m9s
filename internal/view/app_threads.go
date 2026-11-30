@@ -58,7 +58,14 @@ func (ra *RootApp) loadConversation(acct *mail.Account, folder *mail.Folder, eng
 	if !ra.rested(gen) {
 		return
 	}
+	var t *ui.Task // the user waits only when the local copy is not shown
+	if !complete {
+		t = ra.task("loading message…")
+	}
 	c := ra.fetchConversation(acct.Name, eng, env)
+	if t != nil {
+		t.Done()
+	}
 	if complete && (c.offline || sameMessages(local, c)) {
 		return
 	}
@@ -253,8 +260,11 @@ func (ra *RootApp) applyToConversation(acct *mail.Account, eng msync.Account, fo
 // reloads folder's list and counts; leaves says the mail leaves folder, so
 // an open reader closes. tag names the action in the log.
 func (ra *RootApp) applyChange(tag string, acct *mail.Account, eng msync.Account, folder *mail.Folder, done string, leaves bool, change func(context.Context) error) {
+	t := ra.task(doingOf(done))
 	go func() {
+		defer t.Done()
 		err := change(context.Background())
+		t.Done()
 		ra.uiApp.QueueUpdateDraw(func() {
 			if err != nil {
 				ui.AppLog.Error("[%s] %s failed: %v", tag, done, err)

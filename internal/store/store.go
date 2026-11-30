@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite" // pure Go: the build stays cgo-free
@@ -31,7 +32,7 @@ const ListSize = 50
 // schemaVersion is bumped whenever the tables change. A version-2 to -5
 // index is migrated in place (migrate.go); any other older index is
 // emptied and filled again from the server.
-const schemaVersion = 6
+const schemaVersion = 7
 
 const schema = `
 CREATE TABLE IF NOT EXISTS folder_state (
@@ -48,6 +49,15 @@ CREATE INDEX IF NOT EXISTS messages_id ON messages (account, id); -- Gmail: a me
 CREATE TABLE IF NOT EXISTS folders (
 	account TEXT PRIMARY KEY,
 	data    TEXT NOT NULL -- the account's folder list as JSON
+);
+CREATE TABLE IF NOT EXISTS rules_state (
+	account  TEXT PRIMARY KEY,
+	baseline INTEGER NOT NULL -- INBOX sort_key: mail up to it was there before the rules looked
+);
+CREATE TABLE IF NOT EXISTS rules_seen (
+	account TEXT NOT NULL,
+	key     TEXT NOT NULL, -- RulesKey: "mid:" + Message-ID, else "id:" + id
+	PRIMARY KEY (account, key)
 );
 CREATE TABLE IF NOT EXISTS account_state (
 	account TEXT PRIMARY KEY,
@@ -77,6 +87,8 @@ type Store struct {
 	closed bool // Close was called: nothing more is written (guarded by mu)
 	db     *sql.DB
 	dir    string // root of the .eml files; "": message content is not kept
+
+	onAdded atomic.Pointer[func(account, folder string)] // SetOnAdded
 }
 
 // DefaultDir is ~/.local/share/m9s/mail, or under $XDG_DATA_HOME when set.
@@ -162,10 +174,13 @@ func initSchema(db *sql.DB) error {
 		version = 5
 	}
 	if version == 5 && migrateV5(db) == nil {
-		version = schemaVersion
+		version = 6
+	}
+	if version == 6 {
+		version = schemaVersion // v7 only adds the rules tables, which schema creates
 	}
 	if version != 0 && version != schemaVersion {
-		for _, table := range []string{"messages", "messages_v3", "envelopes", "folder_state", "folders", "account_state"} {
+		for _, table := range []string{"messages", "messages_v3", "envelopes", "folder_state", "folders", "account_state", "rules_state", "rules_seen"} {
 			if _, err := db.Exec("DROP TABLE IF EXISTS " + table); err != nil {
 				return err
 			}
@@ -342,6 +357,14 @@ func keyOf(env *mail.Envelope) (id string, sortKey int64, err error) {
 // list shows to be gone from the server are removed. Older mail the list
 // does not reach is left alone.
 func (s *Store) PutEnvelopes(account, folder string, list []*mail.Envelope) error {
+	err := s.putEnvelopes(account, folder, list)
+	if err == nil && len(list) > 0 && s != nil {
+		s.added(account, folder)
+	}
+	return err
+}
+
+func (s *Store) putEnvelopes(account, folder string, list []*mail.Envelope) error {
 	if s == nil {
 		return nil
 	}
@@ -392,6 +415,9 @@ func (s *Store) PutEnvelopes(account, folder string, list []*mail.Envelope) erro
 		return wrap(err)
 	}
 	if err := s.upsert(tx, account, folder, list); err != nil {
+		return err
+	}
+	if err := markOld(tx, account, folder, list); err != nil {
 		return err
 	}
 	if err := remove(tx, account, folder, gone); err != nil {
@@ -776,8 +802,8 @@ func (s *Store) PutBody(account, folder, id string, raw []byte) error {
 }
 
 // Body returns a message's raw content if it has been downloaded; folder ""
-// reads the shared content. A file that has gone missing is forgotten, so
-// it is downloaded again.
+// reads the shared content, and a folder without its own file falls back to
+// it. A file that has gone missing is forgotten, so it is downloaded again.
 func (s *Store) Body(account, folder, id string) ([]byte, bool) {
 	if s == nil || s.dir == "" {
 		return nil, false
@@ -790,6 +816,9 @@ func (s *Store) Body(account, folder, id string) ([]byte, bool) {
 		return nil, false
 	}
 	raw, err := os.ReadFile(s.bodyPath(account, folder, id))
+	if err != nil && folder != "" {
+		raw, err = os.ReadFile(s.bodyPath(account, "", id)) // Gmail and Microsoft: one file for every folder
+	}
 	if err != nil {
 		_, _ = s.db.Exec("UPDATE messages SET has_body = 0 WHERE "+where, args...)
 		return nil, false
@@ -921,6 +950,14 @@ func (s *Store) ResetFolder(account, folder string, uidValidity uint32) error {
 	if err := s.dropFolder(account, folder); err != nil {
 		return err
 	}
+	if folder == rulesInbox { // renumbered: the next rows stored set a new baseline
+		s.mu.Lock()
+		_, err := s.db.Exec("DELETE FROM rules_state WHERE account = ?", account)
+		s.mu.Unlock()
+		if err != nil {
+			return wrap(err)
+		}
+	}
 	return s.SetUIDValidity(account, folder, uidValidity)
 }
 
@@ -940,6 +977,69 @@ func (s *Store) dropFolder(account, folder string) error {
 		_ = os.RemoveAll(s.folderDir(account, folder))
 	}
 	return nil
+}
+
+// DropFolder drops everything stored for a folder deleted on the server:
+// its rows, its state and its own .eml files. Folder "" is refused.
+func (s *Store) DropFolder(account, folder string) error {
+	if s == nil {
+		return nil
+	}
+	return s.dropFolder(account, folder)
+}
+
+// RenameFolders moves what is stored for each renamed folder (old → new):
+// rows, state and per-folder .eml files. Folders not stored are skipped;
+// "" is refused on either side.
+func (s *Store) RenameFolders(account string, renames map[string]string) error {
+	if s == nil || len(renames) == 0 {
+		return nil
+	}
+	for old, name := range renames {
+		if old == "" || name == "" {
+			return errNoFolder
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return wrap(err)
+	}
+	defer tx.Rollback()
+	for old, name := range renames {
+		for _, table := range []string{"messages", "folder_state"} {
+			if _, err := tx.Exec("UPDATE "+table+" SET folder = ? WHERE account = ? AND folder = ?", name, account, old); err != nil {
+				return wrap(err)
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return wrap(err)
+	}
+	if s.dir != "" {
+		for old, name := range renames {
+			_ = os.Rename(s.folderDir(account, old), s.folderDir(account, name)) // none: no bodies of its own
+		}
+	}
+	return nil
+}
+
+// CountAlsoIn counts the messages of folder that are stored in other too
+// (Gmail: the same message under two labels).
+func (s *Store) CountAlsoIn(account, folder, other string) int {
+	if s == nil {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM messages a JOIN messages b
+		ON b.account = a.account AND b.id = a.id AND b.folder = ?
+		WHERE a.account = ? AND a.folder = ?`, other, account, folder).Scan(&n); err != nil {
+		return 0
+	}
+	return n
 }
 
 // PruneFolders drops every stored folder of account that is not in keep —
@@ -980,6 +1080,14 @@ func (s *Store) PruneFolders(account string, keep []string) error {
 
 // AddMessages stores headers of messages, updating any already stored.
 func (s *Store) AddMessages(account, folder string, list []*mail.Envelope) error {
+	err := s.addMessages(account, folder, list)
+	if err == nil && len(list) > 0 && s != nil {
+		s.added(account, folder)
+	}
+	return err
+}
+
+func (s *Store) addMessages(account, folder string, list []*mail.Envelope) error {
 	if s == nil {
 		return nil
 	}
@@ -994,6 +1102,9 @@ func (s *Store) AddMessages(account, folder string, list []*mail.Envelope) error
 		return wrap(err)
 	}
 	if err := s.upsert(tx, account, folder, list); err != nil {
+		return err
+	}
+	if err := markOld(tx, account, folder, list); err != nil {
 		return err
 	}
 	return wrap(tx.Commit())
@@ -1111,6 +1222,91 @@ func boolInt(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+// RestoreSharedBodies marks as downloaded the rows whose account's shared
+// .eml (Gmail, Microsoft) is on disk but which say it is not: m9s up to
+// 1.7.1 cleared the mark whenever the rules asked for a shared body by
+// folder. It returns how many rows it marked; per-folder bodies are left
+// to Body.
+func (s *Store) RestoreSharedBodies() (int, error) {
+	if s == nil || s.dir == "" {
+		return 0, nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	accounts, err := s.db.Query("SELECT DISTINCT account FROM messages WHERE has_body = 0")
+	if err != nil {
+		return 0, wrap(err)
+	}
+	var names []string
+	for accounts.Next() {
+		var a string
+		if accounts.Scan(&a) == nil {
+			names = append(names, a)
+		}
+	}
+	accounts.Close()
+	if err := accounts.Err(); err != nil {
+		return 0, wrap(err)
+	}
+	total := 0
+	for _, account := range names {
+		files, err := os.ReadDir(filepath.Join(s.dir, url.PathEscape(account)))
+		if err != nil {
+			continue // no bodies on disk for it
+		}
+		onDisk := map[string]bool{}
+		for _, f := range files {
+			name, ok := strings.CutSuffix(f.Name(), ".eml")
+			if !ok || !f.Type().IsRegular() {
+				continue // a folder's directory (IMAP), or not a body
+			}
+			if id, err := url.PathUnescape(name); err == nil {
+				onDisk[id] = true
+			}
+		}
+		if len(onDisk) == 0 {
+			continue
+		}
+		rows, err := s.db.Query("SELECT DISTINCT id FROM messages WHERE account = ? AND has_body = 0", account)
+		if err != nil {
+			return total, wrap(err)
+		}
+		var ids []string
+		for rows.Next() {
+			var id string
+			if rows.Scan(&id) == nil && onDisk[id] {
+				ids = append(ids, id)
+			}
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return total, wrap(err)
+		}
+		if len(ids) == 0 {
+			continue
+		}
+		tx, err := s.db.Begin()
+		if err != nil {
+			return total, wrap(err)
+		}
+		n := 0
+		for _, id := range ids {
+			res, err := tx.Exec("UPDATE messages SET has_body = 1 WHERE account = ? AND id = ? AND has_body = 0", account, id)
+			if err != nil {
+				_ = tx.Rollback()
+				return total, wrap(err)
+			}
+			marked, _ := res.RowsAffected()
+			n += int(marked)
+		}
+		if err := tx.Commit(); err != nil {
+			return total, wrap(err)
+		}
+		total += n
+	}
+	return total, nil
 }
 
 // FillAttachSigns works out the attachment sign of up to max stored

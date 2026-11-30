@@ -1100,6 +1100,7 @@ func TestGmailEngine_TrashMovesRowsWithoutFetching(t *testing.T) {
 	h.synced()
 	before := metadataFetches(h.f, a) + metadataFetches(h.f, b) + metadataFetches(h.f, c)
 	ctx := context.Background()
+	cursor := h.st.Cursor(gAcct) // before the trash: the poll it kicks may be done before the checks below
 
 	if err := h.eng.TrashThread(ctx, "T1"); err != nil {
 		t.Fatal(err)
@@ -1117,7 +1118,6 @@ func TestGmailEngine_TrashMovesRowsWithoutFetching(t *testing.T) {
 		t.Errorf("b in Trash = %+v, want it still unread", env)
 	}
 	// The poll the trash calls kick applies the same change from history.
-	cursor := h.st.Cursor(gAcct)
 	h.eventually("poll applied the trash", func() bool { return h.st.Cursor(gAcct) != cursor })
 	if n := metadataFetches(h.f, a) + metadataFetches(h.f, b) + metadataFetches(h.f, c) - before; n != 0 {
 		t.Errorf("%d metadata fetches for trashing", n)

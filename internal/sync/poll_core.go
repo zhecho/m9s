@@ -64,6 +64,7 @@ type pollCore struct {
 
 	mu      gosync.Mutex
 	folders []*mail.Folder                // shown and synced, after the folder config
+	all     []*mail.Folder                // every server folder, before the folder config
 	status  map[string]mail.MailboxStatus // last-known counts per folder name
 
 	backoff func(attempt int) time.Duration
@@ -279,7 +280,7 @@ func (c *pollCore) session(ctx context.Context, recovered bool) (connected bool,
 
 // pollLoop asks what changed every badge_poll, or sooner when kicked.
 func (c *pollCore) pollLoop(ctx context.Context) error {
-	interval := c.cfg.Folders.BadgePoll.D()
+	interval := c.cfg.FolderSettings().BadgePoll.D()
 	if interval <= 0 {
 		interval = defaultAPIPoll
 	}
@@ -342,7 +343,7 @@ func (c *pollCore) sendServerInfo(ctx context.Context) {
 // bodyLoop downloads missing bodies after each sync and every
 // body_cache_poll, until ctx ends. Trouble is reported, never fatal.
 func (c *pollCore) bodyLoop(ctx context.Context) {
-	interval := c.cfg.Folders.BodyCachePoll.D()
+	interval := c.cfg.FolderSettings().BodyCachePoll.D()
 	if interval <= 0 {
 		interval = defaultMirrorInterval
 	}
@@ -435,4 +436,21 @@ feed:
 	}
 	report(true)
 	return ctx.Err()
+}
+
+// AllFolders is every folder the server listed last.
+func (c *pollCore) AllFolders() []*mail.Folder {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return cloneFolders(c.all)
+}
+
+// IsSystemFolder reports INBOX, All Mail and the special-use folders.
+func (c *pollCore) IsSystemFolder(name string) bool { return systemIn(c.AllFolders(), name) }
+
+// foldersChanged lists the folders again and tells the UI.
+func (c *pollCore) foldersChanged(ctx context.Context) {
+	if folders, err := c.api.loadFolders(ctx); err == nil {
+		c.emit(ctx, FoldersUpdated{AccountName: c.cfg.Name, Folders: c.handOut(folders)})
+	}
 }

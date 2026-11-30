@@ -18,6 +18,7 @@ const (
 	cmdQuit
 	cmdHelp
 	cmdConfig
+	cmdRules
 )
 
 // cmdTarget is the result of resolving a : command.
@@ -106,6 +107,9 @@ func resolveCommand(text string, accounts []string, folders []*mail.Folder) (cmd
 	if strings.EqualFold(text, configCommand) {
 		return cmdTarget{Kind: cmdConfig}, nil
 	}
+	if strings.EqualFold(text, rulesCommand) {
+		return cmdTarget{Kind: cmdRules}, nil
+	}
 
 	var matches []cmdTarget
 	for _, a := range accounts {
@@ -133,6 +137,9 @@ const helpCommand = "help"
 
 // configCommand edits the config file and restarts m9s with it.
 const configCommand = "config"
+
+// rulesCommand applies the account's rules to the open folder.
+const rulesCommand = "rules"
 
 // suggestCommand returns the completion offered as ghost text for what has
 // been typed so far, or "". Accounts are offered first, then folders by their
@@ -163,7 +170,7 @@ func suggestCommand(text string, accounts []string, folders []*mail.Folder) stri
 			return f.Name
 		}
 	}
-	for _, c := range []string{helpCommand, configCommand} {
+	for _, c := range []string{helpCommand, configCommand, rulesCommand} {
 		if hasPrefixFold(c, text) {
 			return c
 		}

@@ -458,3 +458,43 @@ func TestClient_folder(t *testing.T) {
 		t.Fatalf("missing folder: %v", err)
 	}
 }
+
+func TestCreateRenameMoveDeleteFolder(t *testing.T) {
+	c, _, _ := newTest(t)
+	ctx := context.Background()
+	parent, err := c.CreateFolder(ctx, "", "Finance")
+	if err != nil || parent.ID == "" || parent.DisplayName != "Finance" {
+		t.Fatalf("CreateFolder = %+v, %v", parent, err)
+	}
+	child, err := c.CreateFolder(ctx, parent.ID, "Invoices")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fs, err := c.Folders(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := folderByID(fs, child.ID); got == nil || got.ParentID != parent.ID {
+		t.Fatalf("child = %+v, want under %s", got, parent.ID)
+	}
+	if err := c.RenameFolder(ctx, child.ID, "Bills"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.MoveFolder(ctx, child.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	fs, _ = c.Folders(ctx)
+	if got := folderByID(fs, child.ID); got == nil || got.ParentID != "" || got.DisplayName != "Bills" {
+		t.Fatalf("after rename+move: %+v", got)
+	}
+	if err := c.DeleteFolder(ctx, child.ID); err != nil {
+		t.Fatal(err)
+	}
+	fs, _ = c.Folders(ctx)
+	if folderByID(fs, child.ID) != nil {
+		t.Fatal("deleted folder still listed")
+	}
+	if _, err := c.CreateFolder(ctx, "", "Finance"); err == nil {
+		t.Fatal("duplicate name must fail")
+	}
+}

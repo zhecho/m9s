@@ -183,7 +183,8 @@ func run(cmd *cobra.Command, args []string) error {
 	rootView.SetConfigPath(cfgPath)
 	rootView.SetReadme(readme)
 	if mailStore != nil {
-		rootView.SetStore(mailStore) // start from what is already on disk
+		restoreSharedBodies(mailStore) // before the rules read them
+		rootView.SetStore(mailStore)   // start from what is already on disk
 		go fillAttachSigns(mailStore)
 	}
 	uiApp.EnableMouse(true) // drag the border between mail list and preview
@@ -199,6 +200,19 @@ func run(cmd *cobra.Command, args []string) error {
 		return errRestart
 	}
 	return nil
+}
+
+// restoreSharedBodies marks Gmail and Microsoft mail whose body is on disk as
+// downloaded again, where an older m9s lost the mark.
+func restoreSharedBodies(st *store.Store) {
+	n, err := st.RestoreSharedBodies()
+	if err != nil {
+		ui.AppLog.Warn("downloaded mail on disk: %v", err)
+		return
+	}
+	if n > 0 {
+		ui.AppLog.Info("%d downloaded messages found on disk again", n)
+	}
 }
 
 // fillAttachSigns gives mail stored by an older m9s its attachment sign, from

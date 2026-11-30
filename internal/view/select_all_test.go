@@ -190,9 +190,10 @@ func TestMarked_bulkShowsProgressAndRefusesASecond(t *testing.T) {
 	ra := imapApp(t, stub, stub.rows)
 	ra.maillist.ToggleMark(0)
 	ra.maillist.ToggleMark(1)
+	ra.uiApp.StatusBar.SetBusyTiming(0, time.Millisecond)
 	sendRune(ra, 'a')
-	if got := ra.uiApp.StatusBar.FlashText(); !strings.Contains(got, "Archiving 2 messages…") {
-		t.Errorf("status = %q, want the action in progress", got)
+	if got := ra.uiApp.StatusBar.BusyText(); !strings.Contains(got, "Archiving 2 messages…") {
+		t.Errorf("busy = %q, want the action in progress", got)
 	}
 	sendRune(ra, 'u')
 	if got := ra.uiApp.StatusBar.FlashText(); !strings.Contains(got, "Still working") {

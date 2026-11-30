@@ -72,6 +72,44 @@ type BulkThreadTrasher interface {
 	TrashThreadsMany(ctx context.Context, threadIDs []string, progress func(n int)) (failed map[string]error)
 }
 
+// LiveLister is offered by accounts with a folder listed live from the
+// server (Gmail's All Mail): Listing returns a channel closed when the
+// listing under way for folder ends, or nil when none is.
+type LiveLister interface {
+	Listing(folder string) <-chan struct{}
+}
+
+// FolderAdmin is offered by accounts whose folders can be made, renamed and
+// removed. Names are folder names as the account lists them (Folder.Name,
+// levels split by the folder's delimiter). After a change the account
+// updates the local copy and emits FoldersUpdated.
+type FolderAdmin interface {
+	// CreateFolder makes name, and any missing parent level.
+	CreateFolder(ctx context.Context, name string) error
+	// RenameFolder renames old to name; its subfolders come along.
+	RenameFolder(ctx context.Context, old, name string) error
+	// DeleteFolder removes a folder without subfolders; the caller moved
+	// its mail out first.
+	DeleteFolder(ctx context.Context, name string) error
+	// AllFolders is every folder on the server, also those the folder
+	// config does not show.
+	AllFolders() []*mail.Folder
+	// IsSystemFolder reports a folder that cannot be renamed or deleted.
+	IsSystemFolder(name string) bool
+}
+
+var (
+	// ErrFolderExists means a folder of that name is on the server already.
+	ErrFolderExists = errors.New("folder already exists")
+	// ErrSystemFolder means a folder m9s and the provider rely on.
+	ErrSystemFolder = errors.New("system folder")
+	// ErrHasSubfolders means a folder to delete still has folders below it.
+	ErrHasSubfolders = errors.New("folder has subfolders")
+	// ErrFolderNotEmpty means the server still holds mail in a folder to
+	// delete (an IMAP DELETE would erase it).
+	ErrFolderNotEmpty = errors.New("folder still holds mail on the server")
+)
+
 // Labels is offered by accounts whose messages carry labels.
 type Labels interface {
 	AccountLabels() []*mail.Folder // user + system labels that can be applied

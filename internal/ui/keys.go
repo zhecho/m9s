@@ -48,6 +48,7 @@ const (
 	ActionMark              Action = "mark"
 	ActionSelectAll         Action = "select_all"
 	ActionSearchServer      Action = "search_server"
+	ActionNewFolder         Action = "new_folder"
 )
 
 var defaultBindings = map[Action]rune{
@@ -81,6 +82,7 @@ var defaultBindings = map[Action]rune{
 	ActionMark:              ' ',
 	ActionSelectAll:         'A',
 	ActionSearchServer:      '\\',
+	ActionNewFolder:         'n',
 }
 
 // knownActions are the names a key file may bind.
@@ -94,7 +96,7 @@ var knownActions = map[Action]bool{
 	ActionCommandBar: true, ActionBack: true, ActionJumpTop: true, ActionJumpBottom: true,
 	ActionLog: true, ActionEdit: true, ActionOpenBrowser: true,
 	ActionSaveAttachments: true, ActionOpenAttachment: true, ActionHelp: true, ActionMove: true,
-	ActionMark: true, ActionSelectAll: true, ActionSearchServer: true,
+	ActionMark: true, ActionSelectAll: true, ActionSearchServer: true, ActionNewFolder: true,
 }
 
 // KeyMap maps runes → Actions.

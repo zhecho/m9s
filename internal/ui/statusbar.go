@@ -14,12 +14,15 @@ type KeyHint struct {
 	Desc string
 }
 
-// StatusBar is the one-row bottom bar: breadcrumbs on the left, transient
-// flash messages on the right.
+// StatusBar is the one-row bottom bar: breadcrumbs on the left, then the
+// tasks the user started (busy), then transient flash messages on the
+// right.
 type StatusBar struct {
 	*tview.Flex
 	crumbs     *tview.TextView
 	crumbsText string
+	busyCell   *tview.TextView
+	busy       busyState
 	flash      *tview.TextView
 	flashTimer *time.Timer
 	skin       *Skin
@@ -49,14 +52,16 @@ func NewStatusBar(skin *Skin, app *tview.Application) *StatusBar {
 	}
 
 	sb := &StatusBar{
-		Flex:   tview.NewFlex().SetDirection(tview.FlexColumn),
-		crumbs: makeCell(),
-		flash:  makeCell(),
-		skin:   skin,
-		app:    app,
+		Flex:     tview.NewFlex().SetDirection(tview.FlexColumn),
+		crumbs:   makeCell(),
+		busyCell: makeCell(),
+		flash:    makeCell(),
+		skin:     skin,
+		app:      app,
 	}
 	sb.flash.SetTextAlign(tview.AlignRight)
 	sb.AddItem(sb.crumbs, 0, 1, false).
+		AddItem(sb.busyCell, 0, 0, false). // no room until a task runs (renderBusy)
 		AddItem(sb.flash, 0, 2, false)
 	return sb
 }
@@ -113,12 +118,6 @@ func (sb *StatusBar) Error(msg string) {
 // logged as it is.
 func (sb *StatusBar) InfoApp(msg string) {
 	AppLog.Info("%s", msg)
-	sb.setFlash(msg, sb.skin.Colors["flash_ok"], 3*time.Second)
-}
-
-// Progress shows a green message in the flash row without logging it:
-// work in progress, said again every second, would flood the log.
-func (sb *StatusBar) Progress(msg string) {
 	sb.setFlash(msg, sb.skin.Colors["flash_ok"], 3*time.Second)
 }
 

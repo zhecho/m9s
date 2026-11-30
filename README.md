@@ -55,6 +55,7 @@ with `[` / `]`.
 - [Keybindings](#keybindings)
   - [Keys](#keys)
   - [Move, archive, star, forward](#move-archive-star-forward)
+  - [Managing folders](#managing-folders)
   - [Selecting several messages](#selecting-several-messages)
   - [Deleting in Deleted Items](#deleting-in-deleted-items)
   - [`:` command prompt](#-command-prompt)
@@ -64,11 +65,13 @@ with `[` / `]`.
   - [Reading a message in the browser](#reading-a-message-in-the-browser)
   - [Attachments](#attachments)
   - [Custom keybindings](#custom-keybindings)
+- [Mail rules](#mail-rules)
 - [CLI Commands](#cli-commands)
   - [`m9s check`](#m9s-check)
   - [`m9s login` / `m9s logout`](#m9s-login--m9s-logout)
   - [`m9s send`](#m9s-send)
 - [Local Draft Storage](#local-draft-storage)
+- [Open issues](#open-issues)
 - [Roadmap](#roadmap)
 - [License](#license)
 
@@ -168,7 +171,13 @@ RSRV:     Dovecot / -         <S>   Sync                      <o> Open
   only) and needs as much disk as your mailboxes; delete the directory at any
   time and it is downloaded again. Keep it off iCloud/Dropbox/network drives.
 - **Bottom row** — where you are (`<account> <folder>`, plus `</filter>` when a
-  filter is active) and transient messages.
+  filter is active), what you started that is still running, and transient
+  messages. While a search, a delete, a send, opening a folder or a message
+  that has to come from the server, or any other action you started runs, a
+  spinner and its name stay there until it is done or failed
+  (`⠹ searching Gmail for "invoice"… +1`; `+1` counts the others running).
+  Work done in under 0.3 s does not show. The background sync never shows
+  there: it is on the Status row.
 
 ### Connection status
 
@@ -328,7 +337,7 @@ accounts:
       auto_detect: true       # discover INBOX/Sent/Drafts/Trash/Spam by IMAP attributes
       badge_poll: 60s         # how often to refresh unread counts (default: 60s; 30s for Gmail and Microsoft)
       body_cache_poll: 10m    # Gmail and Microsoft: how often missing message content is fetched (default: 10m)
-      include:                # folders to show besides the auto-detected ones
+      include:                # folders to show besides the auto-detected ones (n in the Folders pane adds here)
         - name: "Work"
         - name: "Archive"
       exclude:
@@ -926,7 +935,7 @@ These work from every pane:
 | `enter` | Open the folder under the cursor; on a Gmail conversation, open it in the reader |
 | `L` | Labels (Gmail) or categories (Outlook) of the selected message: pick them in a list |
 | `c` | Compose new message |
-| `r` / `R` | Reply / reply-all to the selected message |
+| `r` / `R` | Reply / reply-all to the selected message; in the Folders pane `r` applies the [mail rules](#mail-rules) to the folder |
 | `f` | Forward the selected message (its text; see below) |
 | `d` | Delete the selected message (moves it to Deleted Items; in Deleted Items, see below) |
 | `m` | Move the selected message (or conversation) to another folder |
@@ -947,9 +956,13 @@ These work from every pane:
 When the **Folders** pane is focused:
 
 - `enter` — open the folder under the cursor immediately
+- `n` / `e` / `d` — create, rename or delete a folder (see
+  [Managing folders](#managing-folders))
+- `r` — apply the account's [mail rules](#mail-rules) to the folder under the
+  cursor (elsewhere `r` is Reply)
 - on a **Local Drafts** entry the draft is shown in the preview pane;
   `e` opens it in your editor, `d` deletes it (its copy in the server's
-  Drafts folder is moved to Deleted Items); on a folder `d` does nothing
+  Drafts folder is moved to Deleted Items)
 
 In **Server Drafts** (the server's Drafts folder, shown under that name next
 to Local Drafts; `:drafts` still finds it), `e` opens the selected draft in your
@@ -978,6 +991,85 @@ lists them all.
   yet, and the original's From/Date/Subject/To/Cc above its text.
   **Attachments are not forwarded yet**: their names are listed in the
   draft and on the status bar.
+
+### Managing folders
+
+In the **Folders** pane:
+
+- `n` opens **New folder in…**: `(top level)`, then every folder on the
+  server, also those the pane does not show, the cursor on the highlighted
+  one (`j`/`k` or the arrows move, `g`/`G` jump to the ends, as in the `m`
+  list). On Gmail only your own labels are listed. `enter` picks where the
+  new folder goes and asks for its name (the **new folder** prompt already
+  holds `Finance/`); `enter` creates it on the server, `esc` goes back to
+  the list, and `esc` there cancels. Type `/` between levels: `Finance/Invoices/2026` makes the
+  missing levels too. On an IMAP server that separates levels with another
+  character (`.`), m9s uses that one.
+- `e` renames the folder under the cursor: the prompt holds its name. Its
+  subfolders come along, and so does the mail m9s keeps of it. A new name
+  with another parent moves the folder there (`Old` → `Archive/Old`). An
+  open folder stays open under its new name.
+- `d` deletes the folder under the cursor. It asks first, starting on
+  **Cancel**: `Delete Projects? Its 120 messages go to Trash.` (or
+  `It is empty.`), counting what m9s keeps of it. On `Delete` the folder's
+  mail goes to Trash (in batches on Gmail and Outlook, one by one on IMAP),
+  and then the folder is deleted. If some of the mail cannot be moved, the
+  folder stays: `Deleted 119 of 120 messages; Projects kept: …`. On Gmail
+  a label is not a place but a tag, so the question also says how many of
+  the messages are in the Inbox too (`(8 also in Inbox)`): they go to Trash
+  as well.
+- A folder with subfolders is not deleted: `Finance has subfolders; delete
+  them first`.
+- On IMAP, deleting a folder also deletes what the server still holds in it,
+  so m9s first asks the server whether it is empty. Mail m9s has not copied
+  yet (a folder still being saved locally) keeps the folder: `Projects still
+  holds mail on the server that m9s has not copied yet; try again in a
+  while`.
+- Until the server's folder list is loaded, `n`, `e` and `d` say `The folder
+  list is not loaded yet; try again in a moment`.
+- INBOX, the folders m9s uses as Sent, Drafts, Trash, Spam/Junk and Archive
+  (marked so by the server, or found by name), the IMAP folders the server
+  marks `\All` or `\Flagged`, and Gmail's Starred and All Mail cannot be
+  renamed or deleted (`INBOX is a system folder`). A name already
+  in use is refused (`Finance already exists`).
+
+The bottom row shows the change while it runs (`creating Finance…`,
+`deleting Projects… 40 of 120 messages`) and says how it went.
+
+**The config follows.** With `folders.auto_detect` the Folders pane shows
+the standard folders and those in `folders.include`; folders not shown are
+not copied locally. So m9s keeps `config.yaml` in step with what you do
+here, and the change applies at once, without a restart:
+
+- `n` adds the new folder to the account's `folders.include` (unless it
+  is shown anyway, like a new `Archive`), and the pane shows it.
+- `e` renames the `folders.include` entries of the folder and its
+  subfolders (their `badge_poll` and `body_cache_poll` stay), the rules'
+  `move:` to them, and `folders.archive` when it names one.
+- `d` removes the folder's `folders.include` entry. Rules that move to it
+  are left as they are (see [Mail rules](#mail-rules)).
+
+Only those lines change: comments, blank lines, quoting and indentation
+stay as you wrote them, and the log says what changed (`[gmail] config
+updated: folders.include: added Finance`). The new file is checked before
+it replaces the old one: it must load, and its settings must be the old
+ones with just that change (the check reads settings, not comments). Folders
+that already exist on the server stay hidden until you add them with
+`:config`.
+
+When the config cannot be changed (no config file, a check that fails, or
+an entry m9s does not edit, like `include: [{name: Work}]`), the folder
+change still happens and the bottom row says so: `Created Finance — config
+not updated (config layout not supported here); add it to folders.include
+with :config to keep it shown`, `Renamed Work to Job — config not updated
+(…); update folders.include and rules with :config`, `Deleted Projects —
+config not updated (…); remove it from folders.include with :config`. A
+new folder the config would not show anyway says `Created Finance — not
+shown; add it to folders.include with :config to see it`. An entry
+written with the last level only (`Invoices` for `Finance/Invoices`) is
+renamed and removed too, unless another folder has the same last level;
+then a renamed folder may not be shown, and the bottom row says `Renamed …
+— update folders.include with :config`.
 
 ### Selecting several messages
 
@@ -1015,7 +1107,7 @@ list.
 `esc` clears the selection; so does opening another folder. While a filter
 is on, only the selected messages it matches are acted on; changing the
 filter drops the ones `A` selected beyond the loaded rows. While an action on
-the selection runs, the status bar says so (`Archiving 412 conversations…`)
+the selection runs, the bottom row says so (`Archiving 412 conversations…`)
 and, every second, how far it got (`Archiving 120 of 412 conversations…`);
 the log notes the count every 10 seconds. Another action on a selection is
 refused until it is done (`Still working on the last action; try again when
@@ -1061,7 +1153,8 @@ Type an **account name** or a **folder name** of the current account and press
 accepts it. If a name is both an account and a folder, the account wins. To
 reach a folder of another account, switch account first. `:help` opens a
 window listing every shortcut (with your own bindings), as `?` does, with
-this README below them (`j`/`k` scroll); `q` or `esc` closes it. `:config` edits the config file (see below). `:q` or `:quit`
+this README below them (`j`/`k` scroll); `q` or `esc` closes it. `:config` edits the config file (see below). `:rules`
+applies the account's [mail rules](#mail-rules) to the open folder. `:q` or `:quit`
 quits. `esc` cancels.
 
 ### `/` filter
@@ -1099,8 +1192,8 @@ The title has the filter's layout, with the kind of search and its count:
 | `MAIL LIST: Outlook search \linkedin [50 of 50+]` | Outlook has more but does not say how many |
 | `… [50 of ~1,240 · loading more… ~20–30 s]` | the next 50 are on their way |
 
-The status bar says the same (`searching Gmail for "linkedin"… (about
-20–30 s)`). A Gmail page takes that long because Gmail reads each
+The bottom row says the same until the results are there (`searching Gmail
+for "linkedin"… (about 20–30 s)`). A Gmail page takes that long because Gmail reads each
 conversation it finds — about 2,000–3,000 of your quota units a page, at 85 a
 second; IMAP and Outlook answer in a moment. Reaching the last row loads the
 next 50. `/` then narrows the results loaded. `esc` returns to the folder
@@ -1233,6 +1326,7 @@ edit: e
 command_bar: ":"
 mark: " "          # select / unselect for m, d, a, u and *
 select_all: A      # select every match of the filter (or the whole folder); again: none
+new_folder: n      # create a folder (Folders pane)
 switch_account_next: "]"
 switch_account_prev: "["
 back: q
@@ -1244,6 +1338,114 @@ Each value is a single character. Leave blank to keep the default.
 `j`/`k`, `g`/`G`, `tab`, `shift-tab` and `enter` are fixed and cannot be rebound here. An
 unknown action name is skipped, and a key given to two actions stays with the
 one named later in alphabetical order; both are noted in the log (`l`).
+
+## Mail rules
+
+Rules sort mail by regular expressions on its headers or text: matching
+mail is moved to a folder, or to Trash. Each account has its own, in the
+config (`:config` edits it):
+
+```yaml
+accounts:
+  - name: gmail
+    rules:
+      - name: newsletters
+        when:
+          - headers: [From, List-Id]       # any of these headers may match
+            regex: '(?i)substack\.com|@news\.'
+        move: Newsletters
+      - name: invoices
+        when:
+          - headers: [Subject]
+            regex: '(?i)invoice|receipt'
+          - body: '(?i)amount due'         # every condition must match
+        move: Finance/Invoices
+      - name: junk
+        when:
+          - any: '(?i)casino|crypto giveaway'   # any header or the text
+        delete: true                       # to Trash, never for good
+```
+
+- A rule has a `name`, one or more `when` conditions (all must match) and
+  either `move: <folder>` or `delete: true`. For "or", put `a|b` in one
+  regex.
+- A condition is one of: `headers: [...]` with `regex:` (the regex matches
+  the value of any of those headers), `regex:` alone (any header), `body:`
+  (the message text, as the preview shows it; attachments are not searched)
+  or `any:` (any header or the text). Header names ignore case; values are
+  decoded, folded lines joined, addresses written `Name <email>`.
+- Regexes are Go's: see the [Go regexp syntax](https://pkg.go.dev/regexp/syntax)
+  (the same as [RE2](https://github.com/google/re2/wiki/Syntax): no
+  lookahead, no backreferences). They match case unless they start with
+  `(?i)`, and match anywhere in the value unless anchored with `^` and `$`.
+  Escape a literal dot as `\.`, and write regexes in single quotes so YAML
+  keeps the backslashes.
+- Don't leave an empty side on `|`: `'(?i)invoices\.example\.com|'` means
+  "invoices.example.com or nothing", and nothing matches every message, so
+  the rule takes all mail that reaches it. The config check does not catch
+  this, because the regex is valid. The same goes for `a||b`, `(|a)` and a
+  regex that is only `.*`. To try a regex before using it, run it on
+  [regex101.com](https://regex101.com) with the Golang flavour selected.
+- Rules are tried top to bottom; the first that matches wins, so a message
+  is handled once.
+- On Gmail a rule acts on the whole conversation: one matching message moves
+  the conversation (or sends it to Trash), its other messages too. So a
+  reply someone sends into one of your conversations, with words a
+  `delete: true` rule matches, sends the whole conversation to Trash (where
+  Gmail keeps it for 30 days).
+- Mistakes are found when the config loads (at start, by `m9s check` and
+  when `:config` saves): a bad regex, a rule without a condition, with both
+  or neither of `move` and `delete`, a name used twice, or a misspelt key.
+  m9s says which account and rule.
+
+**New mail.** While m9s runs, mail arriving in the Inbox is sorted as soon
+as the local copy has it, so a matched message may show in the Inbox for a
+moment. Mail that came while m9s was closed is sorted when it starts. Rules
+never sort what was in the Inbox before they first looked, nor mail they have
+seen already: a message you move back to the Inbox stays there. A message
+is recognised by its Message-ID, so a new message that reuses the Message-ID
+of one the rules already checked is not sorted either (`r` sorts it). On
+Gmail, a conversation holding a message m9s could not download waits
+instead of being sorted, since that message might match a rule above. Accounts
+without rules are watched too, so adding a rule later does not sweep old
+mail; `r` does that. A rule on From, To, Cc, Subject, Date, Message-ID or
+In-Reply-To decides from what m9s stores of every message; one on another
+header, on any header or on the text needs the message itself, which m9s
+then downloads at once. While it acts the bottom row says `rules: moving
+3…`, then `Rules: 3 moved, 1 to Trash`; the log has a line per message (on
+Gmail, per conversation, and the counts are conversations too):
+`[gmail] rule newsletters: moved "Weekly digest" from news@x.io to
+Newsletters`.
+
+**A whole folder.** `r` on a folder in the Folders pane (or `:rules` in the
+open folder) checks every message m9s keeps of it and shows what it would
+do, starting on **Cancel**:
+
+```text
+Apply rules to INBOX (4,812 messages)?
+  newsletters → Newsletters  312
+  junk → Trash  17
+  1,200 not checked: content not downloaded yet
+```
+
+It uses only the messages already downloaded; those a rule would need the
+content of are counted on the last line. A rule that moves to the folder
+itself is skipped there. `Apply` runs it like a bulk delete, with progress on
+the bottom row. Gmail's All Mail is not kept locally: `Rules can't run on
+All Mail`.
+
+**Missing folders.** A rule whose folder does not exist on the account is
+switched off: `rule newsletters off: no folder Newsletters on gmail`. It
+still holds its place, so mail it would take waits rather than going to a
+rule below it; once the folder exists (`n` in the Folders pane) it is
+sorted. Renaming a folder in m9s (`e`) changes the `move:` of the rules
+that move to it, or to its subfolders, in the config and at once. Deleting
+one (`d`) leaves them and says `rules newsletters still move to Newsletters
+— update them with :config`; this takes the place of the `Deleted…` text
+on the bottom row, and the log has both.
+
+Rules run only in m9s, not on the server: the regexes are beyond what
+Gmail's filters, Outlook's rules or IMAP servers offer.
 
 ## CLI Commands
 
@@ -1341,6 +1543,69 @@ become a Server Draft and the other way round.
   replaced when you last edited it.
 - **Deleting** (`d` on a Local Drafts entry) removes it locally and moves the
   server copy to Deleted Items, so it can be recovered.
+
+## Open issues
+
+Known problems in folder management and mail rules, not fixed yet.
+
+Folders:
+
+- On Gmail, a message deleted elsewhere (still in m9s's local copy) can
+  block a folder delete: the folder is kept with `not found`.
+- On Outlook, renaming a folder into another parent can stop half-way: the
+  folder is moved but keeps its old name, and m9s does not say it moved.
+- On Gmail, renaming into a parent that does not exist yet does not create
+  the parent label.
+- On Gmail, `work` and `Work` are the same label, but creating one when the
+  other exists shows Gmail's raw error instead of `already exists`.
+- Folder errors are written to the log twice.
+- After a rename, a row under the old name can show for a moment, until the
+  next local sync pass.
+- On Gmail, sending a folder's mail to Trash drops the whole conversation
+  from m9s's All Mail cache, not just the one message (cache only; the
+  server is right).
+- In the code, the folder delete has its own progress loop instead of
+  sharing the bulk-delete one.
+- `folders: ~` or `include: ~` in the config: m9s cannot add an entry
+  there, and the bottom row shows a raw YAML error instead of `config layout
+  not supported here`.
+- A folder change that ends while `:config` is open is lost when the editor
+  saves.
+- Two folder changes at once, one failing: the other one's new folder may
+  not show until m9s restarts (its config entry is written).
+- On IMAP, a rename that succeeds on the server but fails to move the local
+  copy puts the config settings back as if it had failed.
+- A new folder that `folders.exclude` hides is still added to
+  `folders.include`.
+- The config is replaced without `fsync`: a power cut right after a change
+  could leave it empty on some filesystems (`:config` does the same).
+- A multi-line value of a key m9s does not know, under the last
+  `folders.include` entry, could lose its last line when m9s adds an entry.
+
+Mail rules:
+
+- A spammer who knows the Message-ID of their own message can resend it
+  with the same Message-ID after a rule trashed it, and it stays in the
+  Inbox (see **New mail** under [Mail rules](#mail-rules)). Closing this
+  would mean mail you rescue from a rule and move back to the Inbox gets
+  sorted again; not decided yet.
+- On IMAP, a message body downloaded for a rule is not stored, so a message
+  that waits is downloaded again on every run.
+- The list of messages the rules have seen is never trimmed, and each run
+  reads all Inbox mail since the rules started.
+- `move: INBOX` is accepted by the config check and fails on every run.
+- The `r` preview does not mention matches held by a switched-off rule.
+- A preview that is out of date (an automatic run moved some mail first)
+  can count and log moves that did not happen.
+- `:rules` hides a folder or account named `rules` from the `:` jump.
+- After an IMAP server renumbers the Inbox (UIDVALIDITY reset), a few
+  messages may go unsorted until `r`.
+- Errors saving the seen list are dropped silently.
+
+Tests:
+
+- The Outlook bulk-trash test races the background poll; it passes under
+  load, but the race in the test is still there.
 
 ## Roadmap
 

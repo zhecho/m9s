@@ -68,9 +68,10 @@ func (e *GmailEngine) loadFolders(ctx context.Context) ([]*mail.Folder, error) {
 		all = append(all, f)
 		ids[name] = l.ID
 	}
-	applied := applyFolderConfig(&e.cfg.Folders, all)
+	fc := e.cfg.FolderSettings()
+	applied := ShownFolders(&fc, all)
 	e.mu.Lock()
-	e.folders = applied
+	e.folders, e.all, e.allLabels = applied, all, ids
 	e.labelOf = map[string]string{}
 	for _, f := range applied {
 		e.labelOf[f.Name] = ids[f.Name]

@@ -35,13 +35,14 @@ type histRec struct {
 
 // mailbox is the fake's in-memory model; every field is guarded by Fake.mu.
 type mailbox struct {
-	labels   []Label
-	msgs     map[string]*Message
-	drafts   map[string]string // draft id -> message id
-	hist     []histRec
-	histMin  int // history.list from an older start answers 404
-	nextID   int
-	nextDate int64
+	labels    []Label
+	msgs      map[string]*Message
+	drafts    map[string]string // draft id -> message id
+	hist      []histRec
+	histMin   int // history.list from an older start answers 404
+	nextID    int
+	nextDate  int64
+	nextLabel int
 }
 
 const apiPrefix = "/gmail/v1/users/me"
@@ -267,6 +268,12 @@ func (f *Fake) mailboxHandler(w http.ResponseWriter, r *http.Request, body []byt
 		f.listLabels(w)
 	case r.Method == http.MethodGet && len(parts) == 2 && parts[0] == "labels":
 		f.getLabel(w, parts[1])
+	case r.Method == http.MethodPost && len(parts) == 1 && parts[0] == "labels":
+		f.createLabel(w, body)
+	case r.Method == http.MethodPatch && len(parts) == 2 && parts[0] == "labels":
+		f.renameLabel(w, parts[1], body)
+	case r.Method == http.MethodDelete && len(parts) == 2 && parts[0] == "labels":
+		f.deleteLabel(w, parts[1])
 	case r.Method == http.MethodGet && len(parts) == 1 && parts[0] == "messages":
 		f.listMessages(w, r)
 	case r.Method == http.MethodGet && len(parts) == 1 && parts[0] == "history":
@@ -335,6 +342,66 @@ func (f *Fake) mailboxHandler(w http.ResponseWriter, r *http.Request, body []byt
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// labelNamed is the index of the label called name, -1 when none is.
+func (f *Fake) labelNamed(name string) int {
+	return slices.IndexFunc(f.mb.labels, func(l Label) bool { return strings.EqualFold(l.Name, name) })
+}
+
+func conflict(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusConflict)
+	fmt.Fprint(w, `{"error":{"code":409,"message":"Label name exists or conflicts","status":"ALREADY_EXISTS"}}`)
+}
+
+func (f *Fake) createLabel(w http.ResponseWriter, body []byte) {
+	var in struct{ Name string }
+	if json.Unmarshal(body, &in) != nil || in.Name == "" {
+		badRequest(w)
+		return
+	}
+	if f.labelNamed(in.Name) >= 0 {
+		conflict(w)
+		return
+	}
+	f.mb.nextLabel++
+	l := Label{fmt.Sprintf("Label_new%d", f.mb.nextLabel), in.Name, "user"}
+	f.mb.labels = append(f.mb.labels, l)
+	writeJSON(w, map[string]string{"id": l.ID, "name": l.Name, "type": l.Type})
+}
+
+func (f *Fake) renameLabel(w http.ResponseWriter, id string, body []byte) {
+	var in struct{ Name string }
+	if json.Unmarshal(body, &in) != nil || in.Name == "" {
+		badRequest(w)
+		return
+	}
+	i := slices.IndexFunc(f.mb.labels, func(l Label) bool { return l.ID == id })
+	if i < 0 {
+		notFound(w)
+		return
+	}
+	if j := f.labelNamed(in.Name); j >= 0 && j != i {
+		conflict(w)
+		return
+	}
+	f.mb.labels[i].Name = in.Name
+	l := f.mb.labels[i]
+	writeJSON(w, map[string]string{"id": l.ID, "name": l.Name, "type": l.Type})
+}
+
+func (f *Fake) deleteLabel(w http.ResponseWriter, id string) {
+	i := slices.IndexFunc(f.mb.labels, func(l Label) bool { return l.ID == id })
+	if i < 0 {
+		notFound(w)
+		return
+	}
+	f.mb.labels = slices.Delete(f.mb.labels, i, i+1)
+	for _, m := range f.mb.msgs {
+		m.LabelIDs = slices.DeleteFunc(m.LabelIDs, func(l string) bool { return l == id })
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (f *Fake) listLabels(w http.ResponseWriter) {

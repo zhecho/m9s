@@ -19,6 +19,7 @@ type PromptConfig struct {
 	Suggest  func(text string) string         // full completion for text, or ""; may be nil
 	OnChange func(text string)                // after every edit; may be nil
 	OnDone   func(text string, accepted bool) // Enter → accepted true; Esc → false; may be nil
+	Initial  string                           // the text it opens with, edited from its end
 }
 
 // Prompt is a one-line input with inline ghost-text completion, in the style
@@ -42,10 +43,10 @@ func NewPrompt(skin *Skin) *Prompt {
 	return &Prompt{TextView: tv, skin: skin}
 }
 
-// Open starts a new prompt session with empty text.
+// Open starts a new prompt session with cfg.Initial as its text.
 func (p *Prompt) Open(cfg PromptConfig) {
 	p.cfg = cfg
-	p.text = p.text[:0]
+	p.text = append(p.text[:0], []rune(cfg.Initial)...)
 	p.SetTitle(" " + cfg.Label + " ")
 	p.render()
 }

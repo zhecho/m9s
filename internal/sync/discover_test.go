@@ -2,8 +2,10 @@
 package sync_test
 
 import (
+	"strings"
 	"testing"
 
+	"github.com/zhecho/m9s/internal/config"
 	"github.com/zhecho/m9s/internal/mail"
 	msync "github.com/zhecho/m9s/internal/sync"
 )
@@ -111,5 +113,18 @@ func TestSentFolder(t *testing.T) {
 	}
 	if f := msync.SentFolder(folders("INBOX", "Drafts")); f != nil {
 		t.Fatalf("no sent folder: got %v", f.Name)
+	}
+}
+
+func TestShownFolders_includeAndExclude(t *testing.T) {
+	all := folders("INBOX", "Work", "Spam")
+	all[2].Attributes = []string{`\Junk`}
+	cfg := &config.FolderConfig{Include: []config.FolderEntry{{Name: "Work"}}, Exclude: []string{"Spam"}}
+	var names []string
+	for _, f := range msync.ShownFolders(cfg, all) {
+		names = append(names, f.Name)
+	}
+	if strings.Join(names, " ") != "INBOX Work" {
+		t.Fatalf("shown %v, want [INBOX Work]", names)
 	}
 }

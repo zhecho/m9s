@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -48,6 +50,31 @@ type FolderConfig struct {
 	// Archive names the folder a archives to on an IMAP account; empty
 	// detects it (\Archive, else a folder called Archive).
 	Archive string `yaml:"archive"`
+}
+
+// foldersMu guards every Account's Folders while m9s runs: a folder made,
+// renamed or deleted in m9s changes them while the engines read them. It is
+// not a field: Account is copied by value when the config loads.
+var foldersMu sync.RWMutex
+
+// FolderSettings is a copy of a.Folders, safe while another goroutine sets
+// them.
+func (a *Account) FolderSettings() FolderConfig {
+	foldersMu.RLock()
+	defer foldersMu.RUnlock()
+	fc := a.Folders
+	fc.Include = slices.Clone(fc.Include)
+	fc.Exclude = slices.Clone(fc.Exclude)
+	return fc
+}
+
+// SetFolderSettings replaces a.Folders while m9s runs.
+func (a *Account) SetFolderSettings(fc FolderConfig) {
+	fc.Include = slices.Clone(fc.Include)
+	fc.Exclude = slices.Clone(fc.Exclude)
+	foldersMu.Lock()
+	defer foldersMu.Unlock()
+	a.Folders = fc
 }
 
 // ShouldAutoDetect returns true if auto-detection is enabled (default: true).
@@ -113,6 +140,8 @@ type Account struct {
 	IMAP      IMAPConfig   `yaml:"imap"`
 	SMTP      SMTPConfig   `yaml:"smtp"`
 	Folders   FolderConfig `yaml:"folders"`
+	// Rules sort the account's new Inbox mail (and a folder on demand).
+	Rules []Rule `yaml:"rules"`
 }
 
 // Enabled reports whether the account is loaded: enable is omitted or true.
@@ -244,6 +273,11 @@ func LoadFromBytes(data []byte) (*Config, error) {
 
 // validate rejects settings that cannot work.
 func validate(cfg *Config) error {
+	for i := range cfg.Accounts {
+		if err := validateRules(&cfg.Accounts[i]); err != nil {
+			return err
+		}
+	}
 	for _, a := range cfg.Accounts {
 		switch a.ProviderName() {
 		case ProviderIMAP:

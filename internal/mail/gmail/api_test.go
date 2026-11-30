@@ -418,3 +418,50 @@ func TestGetMetadata_returnsContentType(t *testing.T) {
 		t.Errorf("Content-Type = %q, want it asked for and returned", m.Headers["Content-Type"])
 	}
 }
+
+func labelNames(t *testing.T, c *Client) []string {
+	t.Helper()
+	labels, err := c.Labels(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, l := range labels {
+		out = append(out, l.Name)
+	}
+	return out
+}
+
+func TestCreateRenameDeleteLabel(t *testing.T) {
+	c, _, _ := newTest(t)
+	ctx := context.Background()
+	l, err := c.CreateLabel(ctx, "Finance/Invoices")
+	if err != nil || l.ID == "" || l.Name != "Finance/Invoices" {
+		t.Fatalf("CreateLabel = %+v, %v", l, err)
+	}
+	if !slices.Contains(labelNames(t, c), "Finance/Invoices") {
+		t.Fatal("created label not listed")
+	}
+	if err := c.RenameLabel(ctx, l.ID, "Money/Invoices"); err != nil {
+		t.Fatal(err)
+	}
+	if names := labelNames(t, c); !slices.Contains(names, "Money/Invoices") || slices.Contains(names, "Finance/Invoices") {
+		t.Fatalf("after rename: %v", names)
+	}
+	if err := c.DeleteLabel(ctx, l.ID); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(labelNames(t, c), "Money/Invoices") {
+		t.Fatal("deleted label still listed")
+	}
+}
+
+func TestCreateLabel_duplicateIsAPIError409(t *testing.T) {
+	c, f, _ := newTest(t)
+	f.AddLabel("Label_1", "Work")
+	_, err := c.CreateLabel(context.Background(), "Work")
+	var ae *APIError
+	if !errors.As(err, &ae) || ae.Code != 409 {
+		t.Fatalf("err = %v, want APIError 409", err)
+	}
+}

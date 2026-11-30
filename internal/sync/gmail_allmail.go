@@ -18,10 +18,11 @@ const GmailAllMail = "All Mail"
 type allMailState struct {
 	rows   []*mail.Envelope
 	cursor string
-	listed bool  // a listing has arrived
-	busy   bool  // a listing is on its way
-	wanted bool  // the view has asked for All Mail: tell it when the mailbox changes
-	err    error // the last listing's failure, nil after a success
+	listed bool          // a listing has arrived
+	busy   bool          // a listing is on its way
+	done   chan struct{} // closed when the listing on its way ends
+	wanted bool          // the view has asked for All Mail: tell it when the mailbox changes
+	err    error         // the last listing's failure, nil after a success
 }
 
 // Start runs the engine; the context also bounds All Mail's listings.
@@ -86,13 +87,23 @@ func (e *GmailEngine) allMailRows() ([]*mail.Envelope, error) {
 	ctx := e.runCtx
 	start := stale && !e.allMail.busy && ctx != nil
 	if start {
-		e.allMail.busy = true
+		e.allMail.busy, e.allMail.done = true, make(chan struct{})
 	}
 	e.mu.Unlock()
 	if start {
 		go e.listAllMail(ctx, cursor)
 	}
 	return rows, err
+}
+
+// Listing reports All Mail's listing under way (LiveLister).
+func (e *GmailEngine) Listing(folder string) <-chan struct{} {
+	if !e.isAllMail(folder) {
+		return nil
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.allMail.done // nil when no listing is on its way
 }
 
 func copyEnvelope(env *mail.Envelope) *mail.Envelope {
@@ -111,6 +122,8 @@ func (e *GmailEngine) listAllMail(ctx context.Context, cursor string) {
 	}
 	e.mu.Lock()
 	e.allMail.busy, e.allMail.err = false, err
+	close(e.allMail.done)
+	e.allMail.done = nil
 	if err == nil {
 		e.allMail.rows, e.allMail.cursor, e.allMail.listed = rows, cursor, true
 	}

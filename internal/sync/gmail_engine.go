@@ -32,7 +32,8 @@ type GmailEngine struct {
 	*pollCore
 	api *gmail.Client
 
-	labelOf map[string]string // folder name -> label id, for every shown folder (guarded by mu)
+	labelOf   map[string]string // folder name -> label id, for every shown folder (guarded by mu)
+	allLabels map[string]string // folder name -> label id, for every label shown as a folder (guarded by mu)
 
 	// deleted are the messages this run deleted for good or saw deleted
 	// (guarded by applyMu). Gmail never reuses an id, so nothing fetched
@@ -50,6 +51,8 @@ var (
 	_ Mover       = (*GmailEngine)(nil)
 	_ DraftCopies = (*GmailEngine)(nil)
 	_ StoreKeeper = (*GmailEngine)(nil)
+	_ FolderAdmin = (*GmailEngine)(nil)
+	_ BulkTrasher = (*GmailEngine)(nil)
 )
 
 // KeepsStore is true: every synced label is mirrored into the store by the

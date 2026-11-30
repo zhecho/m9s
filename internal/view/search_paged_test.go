@@ -107,8 +107,9 @@ func TestServerSearch_titleWhileSearchingThenCount(t *testing.T) {
 	if got := ra.maillist.TitleText(); got != `MAIL LIST: Gmail search \linkedin [searching… ~20–30 s]` {
 		t.Errorf("title while searching = %q", got)
 	}
-	if got := ra.uiApp.StatusBar.FlashText(); !strings.Contains(got, `searching Gmail for "linkedin"… (about 20–30 s)`) {
-		t.Errorf("status = %q", got)
+	ra.uiApp.StatusBar.SetBusyTiming(0, time.Millisecond)
+	if got := ra.uiApp.StatusBar.BusyText(); !strings.Contains(got, `searching Gmail for "linkedin"… (about 20–30 s)`) {
+		t.Errorf("busy = %q", got)
 	}
 	stub.waitCursor(t, "")
 	stub.run(t)

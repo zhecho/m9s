@@ -37,6 +37,7 @@ type Engine struct {
 	idleConn   imapadapter.Client
 	cmdConn    imapadapter.Client
 	folders    []*mail.Folder                // last-known folder list; never handed out directly
+	all        []*mail.Folder                // every server folder, before the folder config
 	status     map[string]mail.MailboxStatus // last-known counts per folder name
 	draftStore *draft.Store
 
@@ -326,7 +327,7 @@ func (e *Engine) session(ctx context.Context, recovered bool) (connected bool, e
 	}
 	applied := e.applyFolderConfig(allFolders)
 	e.mu.Lock()
-	e.folders = applied
+	e.folders, e.all = applied, allFolders
 	e.mu.Unlock()
 	if !e.emit(sctx, FoldersUpdated{AccountName: e.cfg.Name, Folders: e.handOut(applied)}) {
 		return false, sctx.Err()
@@ -410,7 +411,7 @@ func (e *Engine) handleIDLE(ctx context.Context, notify <-chan imapadapter.IDLEN
 }
 
 func (e *Engine) pollBadges(ctx context.Context, unresponsive chan<- error) {
-	interval := e.cfg.Folders.BadgePoll.D()
+	interval := e.cfg.FolderSettings().BadgePoll.D()
 	if interval <= 0 {
 		interval = 60 * time.Second
 	}
@@ -522,12 +523,13 @@ func (e *Engine) SyncAll(ctx context.Context) {
 
 // applyFolderConfig filters allFolders according to the account's folder config.
 func (e *Engine) applyFolderConfig(allFolders []*mail.Folder) []*mail.Folder {
-	return applyFolderConfig(&e.cfg.Folders, allFolders)
+	fc := e.cfg.FolderSettings()
+	return ShownFolders(&fc, allFolders)
 }
 
-// applyFolderConfig filters allFolders by a folder config: auto-detected
+// ShownFolders filters allFolders by a folder config: auto-detected
 // folders, plus includes, minus excludes.
-func applyFolderConfig(cfg *config.FolderConfig, allFolders []*mail.Folder) []*mail.Folder {
+func ShownFolders(cfg *config.FolderConfig, allFolders []*mail.Folder) []*mail.Folder {
 	var base []*mail.Folder
 	if cfg.ShouldAutoDetect() {
 		base = AutoDetect(allFolders)
@@ -684,9 +686,108 @@ func (e *Engine) Folders(ctx context.Context) ([]*mail.Folder, error) {
 	}
 	applied := e.applyFolderConfig(allFolders)
 	e.mu.Lock()
-	e.folders = applied
+	e.folders, e.all = applied, allFolders
 	e.mu.Unlock()
 	return e.handOut(applied), nil
+}
+
+// --- folder management ---
+
+var _ FolderAdmin = (*Engine)(nil)
+
+// AllFolders is every folder the server listed last.
+func (e *Engine) AllFolders() []*mail.Folder {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return cloneFolders(e.all)
+}
+
+// IsSystemFolder reports INBOX, the special-use folders, and the folders
+// m9s uses as Trash, Sent, Drafts and Archive (found by name when the
+// server marks none).
+func (e *Engine) IsSystemFolder(name string) bool {
+	if systemIn(e.AllFolders(), name) {
+		return true
+	}
+	for _, own := range []string{e.TrashFolderName(), e.SentFolderName(), e.DraftsFolderName(), e.ArchiveFolderName()} {
+		if own != "" && own == name {
+			return true
+		}
+	}
+	return false
+}
+
+// delimiter is the server's hierarchy delimiter, "/" when none is known.
+func (e *Engine) delimiter() string {
+	for _, f := range e.AllFolders() {
+		if f.Delimiter != "" {
+			return f.Delimiter
+		}
+	}
+	return "/"
+}
+
+// foldersChanged lists the folders again and tells the UI.
+func (e *Engine) foldersChanged(ctx context.Context) {
+	if folders, err := e.Folders(ctx); err == nil {
+		e.emit(ctx, FoldersUpdated{AccountName: e.cfg.Name, Folders: folders})
+	}
+}
+
+// CreateFolder makes name and any missing parent level.
+func (e *Engine) CreateFolder(ctx context.Context, name string) error {
+	all := e.AllFolders()
+	if err := checkNew(all, name); err != nil {
+		return err
+	}
+	defer e.foldersChanged(ctx)
+	for _, level := range folderLevels(name, e.delimiter()) {
+		if findFolder(all, level) != nil {
+			continue
+		}
+		if err := e.cmdConn.CreateMailbox(ctx, level); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// RenameFolder renames old, with its subfolders, and moves what is stored.
+func (e *Engine) RenameFolder(ctx context.Context, old, name string) error {
+	all := e.AllFolders()
+	if err := checkChange(all, old, e.IsSystemFolder(old)); err != nil {
+		return err
+	}
+	if err := checkNew(all, name); err != nil {
+		return err
+	}
+	if err := e.cmdConn.RenameMailbox(ctx, old, name); err != nil {
+		return err
+	}
+	defer e.foldersChanged(ctx)
+	return e.store.RenameFolders(e.cfg.Name, renamesFor(all, old, name))
+}
+
+// DeleteFolder removes an empty folder without subfolders and what is
+// stored of it.
+func (e *Engine) DeleteFolder(ctx context.Context, name string) error {
+	if err := checkDelete(e.AllFolders(), name, e.IsSystemFolder(name)); err != nil {
+		return err
+	}
+	// DELETE erases what the folder holds: only an empty one goes, whatever
+	// the local copy (perhaps not filled yet) says.
+	st, err := e.cmdConn.Status(ctx, name)
+	if err != nil {
+		return err
+	}
+	if st.Messages > 0 {
+		return fmt.Errorf("%d messages are still in %s on the server: %w", st.Messages, name, ErrFolderNotEmpty)
+	}
+	if err := e.cmdConn.DeleteMailbox(ctx, name); err != nil {
+		return err
+	}
+	defer e.foldersChanged(ctx)
+	return e.store.DropFolder(e.cfg.Name, name)
 }
 
 // draftsFolderName is the server folder drafts are uploaded to: the one with
@@ -829,7 +930,7 @@ func (e *Engine) Move(ctx context.Context, folder, id, dest string) error {
 // from the config, else the one the server marks \Archive, else one called
 // Archive; "" when there is none.
 func (e *Engine) ArchiveFolderName() string {
-	if name := strings.TrimSpace(e.cfg.Folders.Archive); name != "" {
+	if name := strings.TrimSpace(e.cfg.FolderSettings().Archive); name != "" {
 		return name
 	}
 	e.mu.Lock()

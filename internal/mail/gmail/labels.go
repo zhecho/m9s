@@ -2,6 +2,7 @@ package gmail
 
 import (
 	"context"
+	"net/http"
 	"net/url"
 	"strings"
 )
@@ -36,6 +37,28 @@ func (c *Client) Label(ctx context.Context, id string) (*Label, error) {
 		return nil, err
 	}
 	return &l, nil
+}
+
+// CreateLabel makes a user label shown in Gmail's label list and its
+// messages' lists. Levels are separated by "/" in name; a missing parent
+// level is not made.
+func (c *Client) CreateLabel(ctx context.Context, name string) (Label, error) {
+	in := map[string]string{"name": name, "labelListVisibility": "labelShow", "messageListVisibility": "show"}
+	var l Label
+	if err := c.sendJSON(ctx, http.MethodPost, "/labels", in, &l, false); err != nil {
+		return Label{}, err
+	}
+	return l, nil
+}
+
+// RenameLabel gives label id a new name.
+func (c *Client) RenameLabel(ctx context.Context, id, name string) error {
+	return c.sendJSON(ctx, http.MethodPatch, "/labels/"+url.PathEscape(id), map[string]string{"name": name}, nil, true)
+}
+
+// DeleteLabel removes label id; its messages keep their other labels.
+func (c *Client) DeleteLabel(ctx context.Context, id string) error {
+	return c.sendJSON(ctx, http.MethodDelete, "/labels/"+url.PathEscape(id), nil, nil, true)
 }
 
 // systemFolders are the system labels shown as folders, by the folder

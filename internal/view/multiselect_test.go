@@ -294,9 +294,11 @@ func TestDelete_markedShowsProgress(t *testing.T) {
 			}
 		}
 	}
-	untilFlash("Deleting 1 of 3 messages…")
+	ra.uiApp.StatusBar.SetBusyTiming(0, time.Millisecond)
+	waitBusy(t, ra, "Deleting 1 of 3 messages…") // the busy cell, not a passing flash
 	close(stub.release)
 	untilFlash("Permanently deleted 3 messages")
+	waitBusy(t, ra, "")
 }
 
 // bulkMoveStub trashes in bulk; "3" was deleted on another device.

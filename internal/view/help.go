@@ -57,8 +57,10 @@ func helpSections(km ui.KeyMap) []helpSection {
 		}},
 		{"FOLDERS", []helpEntry{
 			{"enter", "Open folder"},
-			{k(ui.ActionEdit), "Edit draft"},
-			{k(ui.ActionDelete), "Delete draft"},
+			{k(ui.ActionNewFolder), "New folder"},
+			{k(ui.ActionEdit), "Rename folder / edit draft"},
+			{k(ui.ActionDelete), "Delete folder / draft"},
+			{k(ui.ActionReply), "Apply rules to the folder"},
 		}},
 		{"MESSAGES", []helpEntry{
 			{"enter", "Open in reader"},

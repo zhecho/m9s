@@ -68,6 +68,14 @@ type Client interface {
 	// ExpungeAll permanently deletes every message in folder and returns
 	// how many were removed.
 	ExpungeAll(ctx context.Context, folder string) (int, error)
+	// CreateMailbox makes a folder (full name, the server's delimiter) and
+	// subscribes to it.
+	CreateMailbox(ctx context.Context, name string) error
+	// RenameMailbox renames a folder, with its subfolders, and moves the
+	// subscription along.
+	RenameMailbox(ctx context.Context, old, name string) error
+	// DeleteMailbox unsubscribes from a folder and deletes it.
+	DeleteMailbox(ctx context.Context, name string) error
 }
 
 type imapClient struct {
@@ -511,4 +519,58 @@ func (ic *imapClient) ExpungeAll(_ context.Context, folder string) (int, error) 
 		return 0, fmt.Errorf("imap EXPUNGE %s: %w", folder, err)
 	}
 	return len(expunged), nil
+}
+
+// conn is the live connection, or an error when there is none.
+func (ic *imapClient) conn() (*imapclient.Client, error) {
+	ic.mu.Lock()
+	c := ic.c
+	ic.mu.Unlock()
+	if c == nil {
+		return nil, fmt.Errorf("imap: not connected")
+	}
+	return c, nil
+}
+
+func (ic *imapClient) CreateMailbox(_ context.Context, name string) error {
+	ic.opMu.Lock()
+	defer ic.opMu.Unlock()
+	c, err := ic.conn()
+	if err != nil {
+		return err
+	}
+	if err := c.Create(name, nil).Wait(); err != nil {
+		return fmt.Errorf("imap CREATE %s: %w", name, err)
+	}
+	_ = c.Subscribe(name).Wait() // a server without subscriptions still lists it
+	return nil
+}
+
+func (ic *imapClient) RenameMailbox(_ context.Context, old, name string) error {
+	ic.opMu.Lock()
+	defer ic.opMu.Unlock()
+	c, err := ic.conn()
+	if err != nil {
+		return err
+	}
+	if err := c.Rename(old, name, nil).Wait(); err != nil {
+		return fmt.Errorf("imap RENAME %s → %s: %w", old, name, err)
+	}
+	_ = c.Unsubscribe(old).Wait()
+	_ = c.Subscribe(name).Wait()
+	return nil
+}
+
+func (ic *imapClient) DeleteMailbox(_ context.Context, name string) error {
+	ic.opMu.Lock()
+	defer ic.opMu.Unlock()
+	c, err := ic.conn()
+	if err != nil {
+		return err
+	}
+	_ = c.Unsubscribe(name).Wait()
+	if err := c.Delete(name).Wait(); err != nil {
+		return fmt.Errorf("imap DELETE %s: %w", name, err)
+	}
+	return nil
 }

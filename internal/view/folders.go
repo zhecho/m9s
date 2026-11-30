@@ -426,6 +426,17 @@ func (fv *FolderView) UpdateDraftBadge(accountName string, draftStore *draft.Sto
 	fv.draftParent.SetText(label)
 }
 
+// SelectedFolder returns the server folder under the cursor, or nil (the
+// local Drafts node, a local draft, nothing).
+func (fv *FolderView) SelectedFolder() *mail.Folder {
+	if node := fv.GetCurrentNode(); node != nil {
+		if f, ok := node.GetReference().(*mail.Folder); ok {
+			return f
+		}
+	}
+	return nil
+}
+
 // SelectedDraft returns the local draft under the cursor, or nil.
 func (fv *FolderView) SelectedDraft() *draft.Meta {
 	if node := fv.GetCurrentNode(); node != nil {
