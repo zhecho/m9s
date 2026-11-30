@@ -206,7 +206,7 @@ func TestRaw_bigMessageOpensFast(t *testing.T) {
 	start := time.Now()
 	sendRune(ra, 'H')
 	drawRaw(t, ra, 120, 40)
-	if d := time.Since(start); d > 2*time.Second {
+	if d := time.Since(start); d > 2*time.Second && !raceEnabled {
 		t.Fatalf("opening a %d-byte message took %s", len(raw), d)
 	}
 	text := ra.raw.text.GetText(true)

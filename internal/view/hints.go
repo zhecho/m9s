@@ -91,3 +91,27 @@ func promptHints(command bool) []ui.KeyHint {
 	}
 	return hints
 }
+
+// rulesHints are the Rules screen's keys: the list's, or the editor's while
+// a rule is edited.
+func rulesHints(km ui.KeyMap, editing bool) []ui.KeyHint {
+	if editing {
+		return []ui.KeyHint{
+			{Key: "enter", Desc: "Change"},
+			{Key: km.KeyFor(ui.ActionDelete), Desc: "Remove condition"},
+			{Key: "t", Desc: "Test"},
+			{Key: km.KeyFor(ui.ActionHelp), Desc: "Help"},
+			{Key: "esc", Desc: "Cancel"},
+		}
+	}
+	move := km.KeyFor(ui.ActionScrollPreviewDown) + "/" + km.KeyFor(ui.ActionScrollPreviewUp)
+	return []ui.KeyHint{
+		{Key: km.KeyFor(ui.ActionNewFolder), Desc: "New"},
+		{Key: km.KeyFor(ui.ActionEdit), Desc: "Edit"},
+		{Key: km.KeyFor(ui.ActionDelete), Desc: "Delete"},
+		{Key: move, Desc: "Move"},
+		{Key: "t", Desc: "Test"},
+		{Key: km.KeyFor(ui.ActionHelp), Desc: "Help"},
+		{Key: km.KeyFor(ui.ActionBack), Desc: "Back"},
+	}
+}

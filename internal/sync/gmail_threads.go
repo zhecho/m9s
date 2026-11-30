@@ -261,12 +261,16 @@ func (e *GmailEngine) threadMessageIDs(ctx context.Context, threadIDs []string) 
 // errCheaperOneByOne says a few conversations are trashed one by one.
 var errCheaperOneByOne = errors.New("cheaper one by one")
 
-// labelID returns the label of a shown folder, or name itself (a label id).
+// labelID returns the label of a folder, shown or hidden by the folder
+// config, or name itself (a label id).
 func (e *GmailEngine) labelID(name string) string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if id, ok := e.labelOf[name]; ok {
 		return id
+	}
+	if id, ok := e.allLabels[name]; ok {
+		return id // a label the folder config hides: still a place to move to
 	}
 	return name
 }

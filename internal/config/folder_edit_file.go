@@ -23,6 +23,22 @@ var editFileMu sync.Mutex
 // once (a temp file renamed over it, the file's permissions kept). No
 // change writes nothing.
 func EditFile(path string, e FolderEdit) ([]string, error) {
+	return editFile(path, e.Account, func(data []byte) ([]byte, []string, error) { return editText(data, e) }, e.Apply)
+}
+
+// editRulesText is EditRulesText; tests replace it to see a bad edit refused.
+var editRulesText = EditRulesText
+
+// EditRulesFile makes e in the config file at path, checked and written as
+// EditFile does.
+func EditRulesFile(path string, e RuleEdit) ([]string, error) {
+	return editFile(path, e.Account, func(data []byte) ([]byte, []string, error) { return editRulesText(data, e) }, e.Apply)
+}
+
+// editFile is the read–edit–check–replace of the config file at path: edit
+// makes the new text, apply makes the same change on account's decoded
+// config, and the new text is written only if it decodes to that.
+func editFile(path, account string, edit func([]byte) ([]byte, []string, error), apply func(*Account)) ([]string, error) {
 	if path == "" {
 		return nil, errors.New("no config file")
 	}
@@ -36,7 +52,7 @@ func EditFile(path string, e FolderEdit) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	out, changes, err := editText(data, e)
+	out, changes, err := edit(data)
 	if err != nil {
 		return nil, err
 	}
@@ -52,8 +68,8 @@ func EditFile(path string, e FolderEdit) ([]string, error) {
 		return nil, fmt.Errorf("config check failed: %w", err)
 	}
 	for i := range before.Accounts {
-		if before.Accounts[i].Name == e.Account {
-			e.Apply(&before.Accounts[i])
+		if before.Accounts[i].Name == account {
+			apply(&before.Accounts[i])
 			break
 		}
 	}

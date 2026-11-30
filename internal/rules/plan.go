@@ -183,7 +183,7 @@ func offRules(acct msync.Account, rules []*Rule, held []job, convs bool) []Off {
 			noun += "s"
 		}
 		text := fmt.Sprintf("rule %s matches %d %s, but there is no folder %q", rule.Name, n, noun, rule.Move)
-		meant := suggestFolder(acct, rule.Move)
+		meant := SuggestFolder(acct, rule.Move)
 		if meant != "" {
 			text += fmt.Sprintf(" (did you mean %q?)", meant)
 		}

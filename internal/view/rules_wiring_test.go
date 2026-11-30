@@ -39,10 +39,13 @@ func wiredRules(t *testing.T, stub *slowRules, rules ...config.Rule) (*RootApp, 
 	st := store.NewMemory()
 	ra.SetStore(st)
 	t.Cleanup(ra.stopRules)
-	folders, _ := stub.Folders(context.Background())
-	ra.handleEvent(msync.FoldersUpdated{AccountName: "test", Folders: folders})
+	// The server lists old before the folders arrive: they open INBOX, and
+	// that load, finishing after AddMessages, would otherwise store an
+	// empty Inbox over it and no baseline would ever be taken.
 	old := []*mail.Envelope{{ID: "old", SortKey: 1, From: []mail.Address{{Email: "news@x.io"}}}}
 	stub.setRows(old)
+	folders, _ := stub.Folders(context.Background())
+	ra.handleEvent(msync.FoldersUpdated{AccountName: "test", Folders: folders})
 	_ = st.AddMessages("test", "INBOX", old)
 	deadline := time.Now().Add(2 * time.Second)
 	for _, ok := st.RulesBaseline("test"); !ok; _, ok = st.RulesBaseline("test") {

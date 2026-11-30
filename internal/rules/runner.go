@@ -187,11 +187,11 @@ func destinations(acct msync.Account, rules []*Rule) map[*Rule]string {
 	return out
 }
 
-// suggestFolder is the folder of acct that move most likely means when no
+// SuggestFolder is the folder of acct that move most likely means when no
 // folder is named move: the same name in another case ("SofiskaVoda" for
 // "Sofiskavoda"), or failing that the one folder whose last level is.
 // "" when there is none.
-func suggestFolder(acct msync.Account, move string) string {
+func SuggestFolder(acct msync.Account, move string) string {
 	fa, ok := acct.(msync.FolderAdmin)
 	if !ok {
 		return ""
@@ -306,7 +306,7 @@ func (r *Runner) sortNew(ctx context.Context, a *account) (warns []string, summa
 				if !a.warned[o.Rule.Name] {
 					a.warned[o.Rule.Name] = true
 					text := fmt.Sprintf("rule %s off: no folder %s on %s", o.Rule.Name, o.Rule.Move, name)
-					if meant := suggestFolder(acct, o.Rule.Move); meant != "" {
+					if meant := SuggestFolder(acct, o.Rule.Move); meant != "" {
 						text += " (did you mean " + meant + "?)"
 					}
 					warns = append(warns, text)

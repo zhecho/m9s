@@ -50,6 +50,7 @@ const (
 	ActionSearchServer      Action = "search_server"
 	ActionNewFolder         Action = "new_folder"
 	ActionRaw               Action = "raw"
+	ActionRuleFromSender    Action = "rule_from_sender"
 )
 
 var defaultBindings = map[Action]rune{
@@ -85,6 +86,7 @@ var defaultBindings = map[Action]rune{
 	ActionSearchServer:      '\\',
 	ActionNewFolder:         'n',
 	ActionRaw:               'H',
+	ActionRuleFromSender:    'F',
 }
 
 // knownActions are the names a key file may bind.
@@ -99,7 +101,7 @@ var knownActions = map[Action]bool{
 	ActionLog: true, ActionEdit: true, ActionOpenBrowser: true,
 	ActionSaveAttachments: true, ActionOpenAttachment: true, ActionHelp: true, ActionMove: true,
 	ActionMark: true, ActionSelectAll: true, ActionSearchServer: true, ActionNewFolder: true,
-	ActionRaw: true,
+	ActionRaw: true, ActionRuleFromSender: true,
 }
 
 // KeyMap maps runes → Actions.

@@ -1,6 +1,7 @@
 package view
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -149,5 +150,26 @@ func TestHelpView_dragSelectStaysInThePane(t *testing.T) {
 	want := []ui.Rect{inner(ra.help.body.GetInnerRect()), inner(ra.help.toc.GetInnerRect())}
 	if len(regions) != 2 || regions[0] != want[0] || regions[1] != want[1] {
 		t.Errorf("help regions = %v, want the text and the contents %v", regions, want)
+	}
+}
+
+func TestHelp_rulesScreenSection(t *testing.T) {
+	km, _ := ui.LoadKeyMap("")
+	var titles, all []string
+	for _, s := range helpSections(km) {
+		titles = append(titles, s.Title)
+		for _, e := range s.Entries {
+			all = append(all, "<"+e.Key+"> "+e.Desc)
+		}
+	}
+	text := strings.Join(all, "\n")
+	if !slices.Contains(titles, "RULES SCREEN") {
+		t.Fatalf("sections = %v", titles)
+	}
+	for _, want := range []string{"<n> New rule", "<e/enter> Edit rule", "<d> Delete rule", "<J/K> Move rule down/up",
+		"<d> Remove condition", "<esc> Cancel edit", "<:rules> Rules screen", "<t> Test the rule", "<F> Rule from sender"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("help lacks %q", want)
+		}
 	}
 }

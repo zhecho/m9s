@@ -73,6 +73,7 @@ func helpSections(km ui.KeyMap) []helpSection {
 			{k(ui.ActionEdit), "Edit draft"},
 			{k(ui.ActionOpenBrowser), "Open in browser"},
 			{k(ui.ActionRaw), "Raw message (all headers)"},
+			{k(ui.ActionRuleFromSender), "Rule from sender"},
 			{k(ui.ActionSaveAttachments), "Save attachments"},
 			{k(ui.ActionOpenAttachment), "Open attachment"},
 			{k(ui.ActionStar), "Star"},
@@ -142,7 +143,18 @@ func helpSections(km ui.KeyMap) []helpSection {
 			{cmd + "<folder>", "Open folder"},
 			{cmd + "help", "This help"},
 			{cmd + configCommand, "Edit config"},
+			{cmd + rulesCommand, "Rules screen"},
 			{cmd + "q " + cmd + "quit", "Quit"},
+		}},
+		{"RULES SCREEN", []helpEntry{
+			{k(ui.ActionNewFolder), "New rule"},
+			{k(ui.ActionEdit) + "/enter", "Edit rule"},
+			{k(ui.ActionDelete), "Delete rule"},
+			{k(ui.ActionScrollPreviewDown) + "/" + k(ui.ActionScrollPreviewUp), "Move rule down/up"},
+			{"t", "Test the rule"},
+			{"enter", "Change the row"},
+			{k(ui.ActionDelete), "Remove condition"},
+			{"esc", "Cancel edit"},
 		}},
 	}
 	for i := range sections {

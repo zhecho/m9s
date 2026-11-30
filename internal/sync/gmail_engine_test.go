@@ -1171,3 +1171,30 @@ func TestGmailEngine_LabelChangesApplyWithoutFetching(t *testing.T) {
 		t.Errorf("%d metadata fetches for label changes", n)
 	}
 }
+
+// A label the folder config hides is still a place to move to (rules and
+// the Rules screen offer it): the move sends its id, never its name, which
+// Gmail refuses with 400 INVALID_ARGUMENT.
+func TestGmailEngine_MoveToHiddenLabelUsesItsID(t *testing.T) {
+	var one, two string
+	h := newGmail(t, func(f *gmailtest.Fake) {
+		f.AddLabel("Label_2", "Linkedin")
+		one = f.AddMessage(gmailtest.Message{LabelIDs: []string{"INBOX"}, Raw: gRaw("one", "jobs@x")})
+		two = f.AddMessage(gmailtest.Message{LabelIDs: []string{"INBOX"}, Raw: gRaw("two", "jobs@x")})
+	})
+	h.synced()
+	ctx := context.Background()
+	if err := h.eng.Move(ctx, "INBOX", one, "Linkedin"); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := h.f.Message(one); !slices.Contains(m.LabelIDs, "Label_2") || slices.Contains(m.LabelIDs, "Linkedin") {
+		t.Fatalf("labels after move = %v, want Label_2", m.LabelIDs)
+	}
+	m, _ := h.f.Message(two)
+	if err := h.eng.ModifyThread(ctx, m.ThreadID, []string{"Linkedin"}, []string{"INBOX"}); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := h.f.Message(two); !slices.Contains(m.LabelIDs, "Label_2") || slices.Contains(m.LabelIDs, "Linkedin") {
+		t.Fatalf("labels after thread move = %v, want Label_2", m.LabelIDs)
+	}
+}

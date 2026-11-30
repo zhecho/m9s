@@ -40,8 +40,25 @@ type RootApp struct {
 	engines     map[string]msync.Account
 	rules       *rules.Runner // sorts mail by the accounts' rules; nil without a local copy
 	rulesCancel func()        // ends the runner's work
-	draftStore  *draft.Store
-	sendFn      func(smtpadapter.Draft, string, string)
+
+	// The Rules screen (:rules).
+	rulesPage        *tview.Flex
+	rulesList        *RulesList
+	ruleEditor       *RuleEditor
+	rulePicker       *FolderPicker // the open one-choice picker of the editor
+	ruleHeaderPicker *LabelPicker  // the open header checklist
+	rulesAccount     string        // the account the screen shows
+	rulesReturn      tview.Primitive
+	rulesReturnPage  string // the page the Rules screen goes back to
+	ruleIndex        int    // the rule being edited; -1: a new one
+	ruleTestFolder   string
+	ruleTestSeq      int // the live test shown is the latest one's
+	ruleTestCancel   func()
+	ruleTestShown    bool // a result is shown (a change marks it stale)
+	rulesOpen        bool // the Rules screen is up (under a picker, a dialog or help too)
+	helpReturnPage   string
+	draftStore       *draft.Store
+	sendFn           func(smtpadapter.Draft, string, string)
 
 	// store is the local mail copy: a folder's list is painted from it at
 	// once and refreshed when the server answers. mirror is how far each
@@ -374,6 +391,11 @@ func (ra *RootApp) refreshHints() {
 		return
 	}
 	km := ra.uiApp.KeyMap
+	if ra.rulesOpen && ra.ruleEditor != nil {
+		general := []ui.KeyHint{{Key: "j/k", Desc: "Navigate"}, {Key: km.KeyFor(ui.ActionSwitchAccountPrev) + " " + km.KeyFor(ui.ActionSwitchAccountNext), Desc: "Account"}}
+		ra.uiApp.Header.SetHints(general, rulesHints(km, ra.ruleEditor.Editing()))
+		return
+	}
 	ra.uiApp.Header.SetHints(generalHints(km), paneHints(km, ra.pane, ra.canEdit()))
 }
 
@@ -530,6 +552,9 @@ func (ra *RootApp) openPrompt(command bool, cfg ui.PromptConfig) {
 	case page == pageLog && ra.logPage != nil && !command:
 		ra.promptHost = ra.logPage
 		ra.logPage.AddItemAtIndex(0, ra.prompt, ui.PromptHeight, 0, false)
+	case page == pageRules && ra.rulesPage != nil && !command:
+		ra.promptHost = ra.rulesPage
+		ra.rulesPage.AddItemAtIndex(1, ra.prompt, ui.PromptHeight, 0, false)
 	default:
 		return // other pages have no prompt
 	}
@@ -644,21 +669,28 @@ func (ra *RootApp) runCommand(text string, accounts []string, folders []*mail.Fo
 	case cmdConfig:
 		ra.editConfig()
 	case cmdRules:
-		ra.runRules(ra.currentFolder)
+		ra.showRules()
 	}
 }
 
 // showHelp opens the full-screen list of shortcuts over the main page.
 func (ra *RootApp) showHelp() {
 	ra.helpReturn = ra.uiApp.GetFocus()
+	ra.helpReturnPage, _ = ra.uiApp.Pages.GetFrontPage()
 	ra.help.SetKeys(ra.uiApp.KeyMap)
 	ra.uiApp.Pages.SwitchToPage(pageHelp)
 	ra.uiApp.SetFocus(ra.help)
 }
 
-// closeHelp goes back to the main page and the pane that had focus.
+// closeHelp goes back to the page (main or Rules) and the pane that had
+// focus.
 func (ra *RootApp) closeHelp() {
-	ra.uiApp.Pages.SwitchToPage(pageMain)
+	page := ra.helpReturnPage
+	if page == "" || page == pageHelp {
+		page = pageMain
+	}
+	ra.helpReturnPage = ""
+	ra.uiApp.Pages.SwitchToPage(page)
 	focus := ra.helpReturn
 	if focus == nil {
 		focus = ra.folders
@@ -670,7 +702,7 @@ func (ra *RootApp) closeHelp() {
 // overlayOpen reports whether a dialog or picker is over the page: it takes
 // every key while it is.
 func (ra *RootApp) overlayOpen() bool {
-	for _, p := range []string{"send-modal", "delete-modal", "label-picker", pageAttachPicker, pageAttachDir, pageMovePicker, pageParentPicker} {
+	for _, p := range []string{"send-modal", "delete-modal", "label-picker", pageAttachPicker, pageAttachDir, pageMovePicker, pageParentPicker, pageRulePicker} {
 		if ra.uiApp.Pages.HasPage(p) {
 			return true
 		}
@@ -704,8 +736,8 @@ func (ra *RootApp) wireKeys() {
 			return event
 		}
 		// The help window handles its own keys: q and Esc close it.
-		if page, _ := ra.uiApp.Pages.GetFrontPage(); page == pageHelp || page == pageRaw {
-			return event // the raw page too: its own keys, q closes it
+		if page, _ := ra.uiApp.Pages.GetFrontPage(); page == pageHelp || page == pageRaw || page == pageRules {
+			return event // the raw and Rules pages too: their own keys, q closes them
 		}
 		// So does the log page (j/k scroll, q and Esc close it): keys meant
 		// for the main page must not act behind it, and q must not quit.
@@ -859,6 +891,11 @@ func (ra *RootApp) wireKeys() {
 			return nil
 		case ui.ActionEdit:
 			ra.editSelected()
+			return nil
+		case ui.ActionRuleFromSender:
+			if !ra.ruleFromSender() {
+				return event
+			}
 			return nil
 		case ui.ActionOpenBrowser:
 			if ra.pane == paneFolders {

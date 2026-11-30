@@ -972,6 +972,7 @@ These work from every pane:
 | `u` | Mark the selected message (or conversation) unread |
 | `b` | Open the selected message in your web browser, as its sender designed it (see below) |
 | `H` | Show the selected message's raw source: every header and the body as sent (see [Raw message](#raw-message)) |
+| `F` | Make a rule from the selected message's sender: opens the Rules screen on it (see [Mail rules](#mail-rules)); in the reader too |
 | `e` | Edit a draft (a Local Drafts entry, or a message in the Drafts folder) |
 | `s` | Save the selected message's attachments (see below) |
 | `o` | Open one of the selected message's attachments in its default app |
@@ -1020,7 +1021,8 @@ under the text counts them all (`/list-id  1/2`). `enter` keeps the search,
 the page); lower case matches any case, a capital letter matches case
 exactly. While you type, `q` is a letter. On a message over 64 KB the search
 runs once you pause typing. Select with the mouse to copy, as anywhere: handy
-for writing a [mail rule](#mail-rules) from a header. While the message is still loading
+for writing a [mail rule](#mail-rules) from a header (`F` in the mail list or the
+reader makes one from the sender at once). While the message is still loading
 the bottom row says `Loading raw message…` and the page opens when it
 arrives (if a dialog or the `:` `/` prompt is open by then, it does not cover
 it: the bottom row says `Raw message ready: press H`); a message m9s has no content for (an offline conversation) says
@@ -1209,7 +1211,7 @@ accepts it. If a name is both an account and a folder, the account wins. To
 reach a folder of another account, switch account first. `:help` opens a
 window listing every shortcut (with your own bindings), as `?` does, with
 this README below them (`j`/`k` scroll); `q` or `esc` closes it. `:config` edits the config file (see below). `:rules`
-applies the account's [mail rules](#mail-rules) to the open folder. `:q` or `:quit`
+opens the Rules screen to list and edit the account's [mail rules](#mail-rules). `:q` or `:quit`
 quits. `esc` cancels; so does clicking a pane, which closes the prompt
 without running the command.
 
@@ -1401,7 +1403,8 @@ one named later in alphabetical order; both are noted in the log (`l`).
 
 Rules sort mail by regular expressions on its headers or text: matching
 mail is moved to a folder, or to Trash. Each account has its own, in the
-config (`:config` edits it):
+config: write them on the Rules screen (`:rules`, below) or in the file
+(`:config`):
 
 ```yaml
 accounts:
@@ -1426,7 +1429,8 @@ accounts:
 
 - A rule has a `name`, one or more `when` conditions (all must match) and
   either `move: <folder>` or `delete: true`. For "or", put `a|b` in one
-  regex.
+  regex. The folder may be one the Folders pane hides (left out of
+  `folders.include`): rules move there on every provider, Gmail included.
 - A condition is one of: `headers: [...]` with `regex:` (the regex matches
   the value of any of those headers), `regex:` alone (any header), `body:`
   (the message text, as the preview shows it; attachments are not searched)
@@ -1454,7 +1458,97 @@ accounts:
 - Mistakes are found when the config loads (at start, by `m9s check` and
   when `:config` saves): a bad regex, a rule without a condition, with both
   or neither of `move` and `delete`, a name used twice, or a misspelt key.
-  m9s says which account and rule.
+  m9s says which account and rule. The Rules screen checks the same before
+  it saves.
+
+**The Rules screen.** `:rules` opens a screen to write rules without
+editing YAML. The account's rules are listed on the left, in order, where
+the Folders pane is; the rule under the cursor is shown on the right with a
+live test of what it matches:
+
+```text
+┌ Rules · gmail ─────┐┌ newsletters ─────────────────────────────────┐
+│ newsletters        ││ Name       newsletters                       │
+│ invoices           ││ ── when (all must match) ──                  │
+│ junk               ││ 1 Match    Headers ▾                         │
+│                    ││   Headers  From, List-Id ▾                   │
+│                    ││   Regex    (?i)substack\.com|@news\.         │
+│                    ││   + add condition                            │
+│                    ││ ── then ──                                   │
+│                    ││ Action     Move ▾                            │
+│                    ││ Folder     Newsletters ▾                     │
+│                    ││ [ Save ]  [ Cancel ]  [ Test ]               │
+│                    ││ ── test on INBOX: 37 of 4,812 match ──       │
+│                    ││   Weekly digest  news@substack.com           │
+│                    ││   … 3 taken by an earlier rule (invoices)    │
+└────────────────────┘└──────────────────────────────────────────────┘
+```
+
+- On the list: `j`/`k` move, `n` makes a new rule, `e` or `enter` edits
+  the one under the cursor, `d` deletes it (after `Delete rule junk?`),
+  `J`/`K` move it down/up (order decides which rule wins), `tab` or `l`
+  goes to the right side to scroll the test (`h`, `tab` or `esc` come back), `[`/`]` show another account's
+  rules (the account open on the main screen stays), `t` tests the rule,
+  `?` opens help (`q` there comes back here), `q` or `esc` goes back
+  to where you came from as it was. A rule switched off because its folder is
+  missing is drawn red, and its right side says
+  `no folder "Newsletters" on gmail (did you mean "newsletters"?)`.
+- Editing: `j`/`k` move between rows; `enter` changes the row; `?` opens
+  help and `q` there brings the edit back as it was. On **Name**
+  and **Regex** you type (`enter` or `tab` ends, `esc` puts the old text
+  back, `ctrl-u` clears). The rows marked `▾` open a list: **Match** is
+  `Headers`, `Any header`, `Body` or `Anything` (any header or the text);
+  **Headers** is a checklist (`space` ticks, `enter` applies) of From, To,
+  Cc, Reply-To, Sender, Subject, List-Id, Delivered-To and Return-Path, and
+  `Other…` asks for any header name; **Action** is `Move` or `Trash`;
+  **Folder** lists every folder of the account (those the Folders pane
+  hides too, never Gmail's All Mail) with `/` between levels, and a `move:`
+  naming no folder is listed first as `(missing)`. `+ add condition` adds
+  one; `d` on a condition's Match row removes it (not the last). A regex
+  that does not compile shows why next to it.
+- **Save** writes the rule to the config file and sorts new Inbox mail by it
+  from then on: `Saved rule junk — r on a folder applies it` (a new rule does
+  not sweep what is already there; `r` does). The log says
+  `[gmail] config updated: rule junk added` (or `changed`, `deleted`,
+  `moved up`). Only that rule's lines are rewritten, in the form shown in
+  the example above; every other line of the file, comments too, stays as
+  it is, and a comment written inside the saved rule is lost. A rule that
+  fails the config check is not saved: the bottom row and the top of the
+  right side say why, as `m9s check` would. Rules written in YAML's flow
+  style (`rules: [...]`) or with anchors are refused
+  (`config not updated: config layout not supported here`); edit those with
+  `:config`. Save without a change writes nothing. If the config file was
+  edited outside m9s after it started, nothing is written either
+  (`config not updated: the config file changed since m9s loaded it:
+  restart m9s or edit it with :config`), so a change never lands on another
+  rule. **Cancel** or `esc` leaves the edit; with changes it asks
+  `Discard changes to junk?` (`Discard this new rule?` for a new one), and so
+  do `q` and `[`/`]`.
+- The test runs only when you ask: `t` (not while typing) or **[ Test ]**.
+  Until then the row says `test on INBOX: press t to test`. It runs the
+  rule, in its place among the others, on the Inbox m9s keeps (while
+  editing, `enter` on the test row picks another folder and tests on it):
+  `test on INBOX: 37 of 4,812 match`, then the first
+  matching messages, then how many a rule above takes first
+  (`… 3 taken by an earlier rule (invoices)`), how many are already in the
+  rule's folder, and how many it could not check because their content is
+  not downloaded yet. It counts what the rule matches, also mail `r` would
+  leave alone, so a regex that takes too much shows at once. Without the
+  local copy of the mail the row says `Test needs the local copy of the
+  mail`. Changing the rule keeps the last result, marked
+  `(rule changed — press t)`; another rule in the list shows none.
+- **A rule from a message.** `F` in the mail list, the preview or the reader
+  opens the Rules screen on a new rule for the message's sender: named after
+  the sender's domain (`substack.com`, or `substack.com 2` when a rule has
+  that name), with one condition, Headers `From` and a regex matching
+  exactly that address, its special characters escaped
+  (`(?i)(^|[<\s,])news@substack\.com($|[>\s,])`, so not
+  `renews@substack.com`), and Action
+  Move with the cursor on **Folder**: pick it, then Save. When a rule
+  already takes the message the top says
+  `rule newsletters already takes this message`. A message without a sender
+  address says `No sender address to make a rule from`. `q` goes back to
+  where you pressed `F`, the reader too.
 
 **New mail.** While m9s runs, mail arriving in the Inbox is sorted as soon
 as the local copy has it, so a matched message may show in the Inbox for a
@@ -1475,9 +1569,9 @@ Gmail, per conversation, and the counts are conversations too):
 `[gmail] rule newsletters: moved "Weekly digest" from news@x.io to
 Newsletters`.
 
-**A whole folder.** `r` on a folder in the Folders pane (or `:rules` in the
-open folder) checks every message m9s keeps of it and shows what it would
-do, starting on **Cancel**:
+**A whole folder.** `r` on a folder in the Folders pane checks every
+message m9s keeps of it and shows what it would do, starting on
+**Cancel**:
 
 ```text
 Apply rules to INBOX (4,812 messages)?
@@ -1699,6 +1793,30 @@ Mail rules:
 - After an IMAP server renumbers the Inbox (UIDVALIDITY reset), a few
   messages may go unsorted until `r`.
 - Errors saving the seen list are dropped silently.
+
+Rules screen:
+
+- Saving into an account whose `rules:` is written `~` or `null`, or that
+  takes keys through a YAML merge key (`<<:`), is refused with a parse or
+  `config check failed` message rather than
+  `config layout not supported here`. Nothing is written.
+- Testing a new rule (`n`) before typing a regex shows every message
+  matching (an empty regex matches everything).
+- With one account, `[`/`]` while editing still asks to discard the edit,
+  though there is no other account to show.
+- The editor's `j`, `k`, `d` and the Rules screen's `t` are fixed keys:
+  rebinding them in `keys.yaml` does not change them there, while help shows
+  the rebound key; an action rebound to `t` takes it on the rules list.
+- A mouse click on the rules list while editing moves its cursor; `esc` and
+  Cancel then do nothing until the editor has focus again.
+- In the folder picker, a `move:` written with the server's separator
+  (`Finance.Invoices`) does not put the cursor on that folder.
+- `rule … already takes this message` is drawn in the error colour though it
+  is only a note.
+- After a test that showed `—` (a bad regex), a change can still add
+  `(rule changed — press t)` to that row.
+- The bottom-row notices after renaming or deleting a folder still say to
+  update rules with `:config`; `:rules` does it too.
 
 Tests:
 

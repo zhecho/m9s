@@ -142,3 +142,19 @@ func TestHelp_listsRaw(t *testing.T) {
 		t.Error("? does not list H")
 	}
 }
+
+func TestHints_rulesPage(t *testing.T) {
+	km, _ := ui.LoadKeyMap("")
+	list := rulesHints(km, false)
+	for _, h := range []ui.KeyHint{{Key: "n", Desc: "New"}, {Key: "e", Desc: "Edit"}, {Key: "d", Desc: "Delete"}, {Key: "J/K", Desc: "Move"}, {Key: "t", Desc: "Test"}, {Key: "?", Desc: "Help"}, {Key: "q", Desc: "Back"}} {
+		if !hasHint(list, h.Key, h.Desc) {
+			t.Errorf("list hints lack %+v: %+v", h, list)
+		}
+	}
+	editing := rulesHints(km, true)
+	for _, h := range []ui.KeyHint{{Key: "enter", Desc: "Change"}, {Key: "d", Desc: "Remove condition"}, {Key: "t", Desc: "Test"}, {Key: "?", Desc: "Help"}, {Key: "esc", Desc: "Cancel"}} {
+		if !hasHint(editing, h.Key, h.Desc) {
+			t.Errorf("editing hints lack %+v: %+v", h, editing)
+		}
+	}
+}

@@ -66,3 +66,10 @@ func TestLoadKeyMap_unknownActionIgnored(t *testing.T) {
 		t.Error("the unknown action is not in the log")
 	}
 }
+
+func TestDefaultBindings_ruleFromSender(t *testing.T) {
+	km, _ := ui.LoadKeyMap("")
+	if got := km.KeyFor(ui.ActionRuleFromSender); got != "F" {
+		t.Fatalf("rule_from_sender = %q, want F", got)
+	}
+}

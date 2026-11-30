@@ -72,13 +72,6 @@ func TestRulesKey_rInMailListStillReplies(t *testing.T) {
 	}
 }
 
-func TestRulesCommand_runsOnOpenFolder(t *testing.T) {
-	ra, _, queued := rulesApp(t, newsletterRule())
-	ra.currentFolder = &mail.Folder{Name: "INBOX", Delimiter: "/"}
-	ra.runCommand("rules", nil, nil)
-	runUntil(t, queued, "plan dialog", func() bool { return ra.uiApp.Pages.HasPage("delete-modal") })
-}
-
 func TestRules_allMailRefused(t *testing.T) {
 	ra, _, _ := rulesApp(t, newsletterRule())
 	ra.folders.SelectFolder("All Mail")

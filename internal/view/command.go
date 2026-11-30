@@ -138,7 +138,7 @@ const helpCommand = "help"
 // configCommand edits the config file and restarts m9s with it.
 const configCommand = "config"
 
-// rulesCommand applies the account's rules to the open folder.
+// rulesCommand opens the Rules screen.
 const rulesCommand = "rules"
 
 // suggestCommand returns the completion offered as ghost text for what has
