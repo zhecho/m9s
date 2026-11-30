@@ -899,6 +899,30 @@ shows whether the account is signed in. After
 `sign in again: m9s login <account>`, sign in in another terminal and press
 **S** on the account in m9s.
 
+#### Your own address as the sign-in (personal accounts)
+
+A personal Microsoft account can sign in with an address of your own domain
+while its mailbox stays on Outlook.com: say the mailbox is
+`example.name@outlook.com` and you want to sign in as `you@example.com`.
+This is set on Microsoft's side, not in m9s:
+
+1. Open `https://account.live.com/names/Manage` ("Manage how you sign in to
+   Microsoft"; from account.microsoft.com: **Your info** → **Edit account
+   info**).
+2. Under **Account aliases**, choose **Add email** → **Add an existing email
+   address as a Microsoft account alias**, enter `you@example.com`, and type
+   the code Microsoft sends there.
+3. Next to the new alias, choose **Make primary**.
+4. Optionally, under **Change sign-in preferences** on the same page, turn off
+   signing in with `example.name@outlook.com`.
+
+The mailbox does not move: mail to `example.name@outlook.com` still arrives,
+and which address Outlook.com sends from is its own setting (Outlook.com
+**Settings** → **Mail** → **Sync email**). In m9s, `microsoft.user` is the
+address Microsoft reports for the account once you sign in: after
+`m9s login`, a `signed in as X, config expects Y` names it; put X in
+`microsoft.user` and log in again.
+
 ### Using Outlook in m9s
 
 - Outlook's folders are the folders, nested as in Outlook. The special ones
