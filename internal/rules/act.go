@@ -21,21 +21,25 @@ type job struct {
 }
 
 // plan turns decided candidates into jobs and the keys of those that need
-// nothing (no rule matched). Held and undecided ones get neither: they are
-// looked at again next time. On conversations the earliest rule any message
-// of a conversation matches takes the whole conversation.
-func plan(ds []decided, dest map[*Rule]string, conversations bool) (jobs []job, noMatch []string) {
+// nothing (no rule matched). Held ones (their rule's folder is missing) are
+// returned as held, to be reported; neither they nor undecided ones are
+// acted on or marked seen: they are looked at again next time. On
+// conversations the earliest rule any message of a conversation matches
+// takes the whole conversation.
+func plan(ds []decided, dest map[*Rule]string, conversations bool) (jobs, held []job, noMatch []string) {
 	if !conversations {
 		for _, d := range ds {
 			switch {
-			case d.undec || d.held:
+			case d.undec:
+			case d.held:
+				held = append(held, job{rule: d.rule, envs: []*mail.Envelope{d.env}})
 			case d.rule == nil:
 				noMatch = append(noMatch, store.RulesKeys(d.env)...)
 			default:
 				jobs = append(jobs, job{rule: d.rule, dest: dest[d.rule], envs: []*mail.Envelope{d.env}})
 			}
 		}
-		return jobs, noMatch
+		return jobs, held, noMatch
 	}
 	var order []string
 	groups := map[string][]decided{}
@@ -68,6 +72,11 @@ func plan(ds []decided, dest map[*Rule]string, conversations bool) (jobs []job, 
 				noMatch = append(noMatch, store.RulesKeys(d.env)...)
 			}
 		case g[best].held:
+			j := job{rule: g[best].rule, thread: g[best].env.ThreadID}
+			for _, d := range g {
+				j.envs = append(j.envs, d.env)
+			}
+			held = append(held, j)
 		default:
 			j := job{rule: g[best].rule, dest: dest[g[best].rule], thread: g[best].env.ThreadID}
 			for _, d := range g {
@@ -76,7 +85,7 @@ func plan(ds []decided, dest map[*Rule]string, conversations bool) (jobs []job, 
 			jobs = append(jobs, j)
 		}
 	}
-	return jobs, noMatch
+	return jobs, held, noMatch
 }
 
 // act carries out the decisions: moves first, then deletes, in as few
@@ -84,7 +93,7 @@ func plan(ds []decided, dest map[*Rule]string, conversations bool) (jobs []job, 
 func (r *Runner) act(ctx context.Context, a *account, acct msync.Account, rules []*Rule, dest map[*Rule]string, ds []decided) string {
 	th, threads := acct.(msync.Threads)
 	conversations := threads && msync.ShowsConversations(acct, inbox)
-	jobs, noMatch := plan(ds, dest, conversations)
+	jobs, _, noMatch := plan(ds, dest, conversations) // held ones were warned about
 	_ = r.st.MarkRulesSeen(a.name, noMatch)
 	if len(jobs) == 0 {
 		return ""

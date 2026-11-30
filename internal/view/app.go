@@ -151,6 +151,12 @@ type RootApp struct {
 	browser        browserFiles
 	openBrowser    func(path string) error
 	browserPending *mail.Envelope
+	// raw is the raw source page (H); rawPending the message H was pressed
+	// on while its body was loading; rawReturn* where q goes back to.
+	raw            *RawView
+	rawPending     *mail.Envelope
+	rawReturnPage  string
+	rawReturnFocus tview.Primitive
 
 	// attachPicker and attachDir are the open attachment overlays, if any;
 	// attachPending is a save or open waiting for its message's body.
@@ -203,6 +209,7 @@ func NewRootApp(uiApp *ui.App, cfg *config.Config, manager *mail.Manager,
 	ra.maillist.SetMarksChangedFunc(ra.refreshMailListTitle)
 	ra.preview = NewPreviewView(uiApp.Skin)
 	ra.reader = NewReaderView(uiApp.Skin, ra.closeReader)
+	ra.raw = NewRawView(uiApp.Skin, ra.closeRaw)
 	ra.logView = ra.buildLogView()
 	ra.logPagePanel = newLogPanel(ra.logView.TextView, uiApp.Skin)
 	ra.help = NewHelpView(uiApp.Skin, ra.closeHelp)
@@ -243,6 +250,7 @@ func NewRootApp(uiApp *ui.App, cfg *config.Config, manager *mail.Manager,
 
 	uiApp.Pages.AddPage(pageMain, root, true, true)
 	uiApp.Pages.AddPage(pageReader, ra.reader, true, false)
+	uiApp.Pages.AddPage(pageRaw, ra.raw, true, false)
 	ra.logPage = tview.NewFlex().SetDirection(tview.FlexRow).AddItem(ra.logView, 0, 1, true)
 	uiApp.Pages.AddPage(pageLog, ra.logPage, true, false)
 	uiApp.Pages.AddPage(pageHelp, ra.help, true, false)
@@ -655,6 +663,17 @@ func (ra *RootApp) closeHelp() {
 	ra.uiApp.SetFocus(focus)
 }
 
+// overlayOpen reports whether a dialog or picker is over the page: it takes
+// every key while it is.
+func (ra *RootApp) overlayOpen() bool {
+	for _, p := range []string{"send-modal", "delete-modal", "label-picker", pageAttachPicker, pageAttachDir, pageMovePicker, pageParentPicker} {
+		if ra.uiApp.Pages.HasPage(p) {
+			return true
+		}
+	}
+	return false
+}
+
 // clearFilter shows the whole mail list again.
 func (ra *RootApp) clearFilter() {
 	ra.searchSeq++ // a search still running was cancelled
@@ -671,9 +690,7 @@ func (ra *RootApp) wireKeys() {
 	ra.uiApp.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
 		// When a modal is present, pass all events through to it.
 		// This prevents Tab/keys from escaping to other panes.
-		if ra.uiApp.Pages.HasPage("send-modal") || ra.uiApp.Pages.HasPage("delete-modal") || ra.uiApp.Pages.HasPage("label-picker") ||
-			ra.uiApp.Pages.HasPage(pageAttachPicker) || ra.uiApp.Pages.HasPage(pageAttachDir) ||
-			ra.uiApp.Pages.HasPage(pageMovePicker) || ra.uiApp.Pages.HasPage(pageParentPicker) {
+		if ra.overlayOpen() {
 			return event
 		}
 		// Likewise while the : or / prompt is open: typing q types a q. A
@@ -683,8 +700,8 @@ func (ra *RootApp) wireKeys() {
 			return event
 		}
 		// The help window handles its own keys: q and Esc close it.
-		if page, _ := ra.uiApp.Pages.GetFrontPage(); page == pageHelp {
-			return event
+		if page, _ := ra.uiApp.Pages.GetFrontPage(); page == pageHelp || page == pageRaw {
+			return event // the raw page too: its own keys, q closes it
 		}
 		// So does the log page (j/k scroll, q and Esc close it): keys meant
 		// for the main page must not act behind it, and q must not quit.
@@ -883,6 +900,11 @@ func (ra *RootApp) wireKeys() {
 		case ui.ActionLog:
 			ra.toggleLog()
 			return nil
+		case ui.ActionRaw:
+			if ra.openRaw() {
+				return nil
+			}
+			return event
 		case ui.ActionDelete:
 			ra.deleteMessage()
 			return nil
@@ -1284,6 +1306,7 @@ func (ra *RootApp) onEnvelopeSelected(env *mail.Envelope) {
 	ra.currentMsg = nil // until the body for env arrives
 	ra.conv = nil
 	ra.browserPending = nil
+	ra.rawPending = nil
 	if p := ra.attachPending; p != nil && (env == nil || env.ID != p.env.ID) {
 		ra.attachPending = nil // the owner moved on: never open it unasked later
 	}
@@ -1372,6 +1395,7 @@ func (ra *RootApp) bodyArrived(acct *mail.Account, folder *mail.Folder, env *mai
 		ra.browserPending = nil
 		ra.showInBrowser(msg)
 	}
+	ra.openPendingRaw(env, msg)
 }
 
 // openSelectedInBrowser shows the selected message in the web browser, where

@@ -61,9 +61,14 @@ func (ra *RootApp) runRules(f *mail.Folder) {
 			switch {
 			case err != nil:
 				ra.uiApp.StatusBar.Error("Rules: " + err.Error())
-			case len(p.Steps) == 0:
+			case len(p.Steps) == 0 && len(p.Off) == 0:
 				ra.uiApp.StatusBar.Info("No rule matches in " + name)
+			case len(p.Steps) == 0:
+				ra.reportOffRules(p.Off)
 			default:
+				for _, o := range p.Off {
+					ui.AppLog.Warn("%s", ra.logText(o.Text))
+				}
 				ra.confirmRules(acct, eng, f, name, runner, p)
 			}
 		})
@@ -90,10 +95,31 @@ func planText(name string, p rules.Plan, convs bool) string {
 		}
 		lines = append(lines, fmt.Sprintf("  %s → %s  %s", r.Name, to, thousands(p.Counts[r.Name])))
 	}
+	for _, o := range p.Off {
+		line := fmt.Sprintf("  %s → no folder %q  %s not moved", o.Rule.Name, o.Rule.Move, thousands(o.Units))
+		if o.Meant != "" {
+			line += fmt.Sprintf(" (did you mean %q?)", o.Meant)
+		}
+		lines = append(lines, line)
+	}
 	if p.NotChecked > 0 {
 		lines = append(lines, fmt.Sprintf("  %s not checked: content not downloaded yet", thousands(p.NotChecked)))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// reportOffRules says, when nothing else would be done, which rules match
+// but cannot act because their folder is missing, instead of "No rule
+// matches". Each is logged; the status row shows the one, or how many.
+func (ra *RootApp) reportOffRules(off []rules.Off) {
+	if len(off) == 1 {
+		ra.uiApp.StatusBar.Error(off[0].Text)
+		return
+	}
+	for _, o := range off {
+		ui.AppLog.Warn("%s", ra.logText(o.Text))
+	}
+	ra.uiApp.StatusBar.Error(fmt.Sprintf("%d rules match but their folders are missing: see the log (l)", len(off)))
 }
 
 // confirmRules shows the plan and, on Apply, carries it out.

@@ -71,9 +71,9 @@ func TestPaneHints(t *testing.T) {
 
 	for _, pane := range []paneKind{paneMailList, panePreview} {
 		hints := paneHints(km, pane, false)
-		if len(hints) != 7 || !hasHint(hints, "r", "Reply") || !hasHint(hints, "R", "Reply all") ||
+		if len(hints) != 8 || !hasHint(hints, "r", "Reply") || !hasHint(hints, "R", "Reply all") ||
 			!hasHint(hints, "d", "Delete") || !hasHint(hints, "u", "Unread") || !hasHint(hints, "b", "Browser") {
-			t.Errorf("pane %d hints = %+v, want r, R, d, u, b, s, o", pane, hints)
+			t.Errorf("pane %d hints = %+v, want r, R, d, u, b, s, o, H", pane, hints)
 		}
 	}
 }
@@ -113,5 +113,32 @@ func TestPaneHints_saveAndOpen(t *testing.T) {
 	}
 	if hints := paneHints(km, paneFolders, false); hasHint(hints, "s", "Save") {
 		t.Error("the folder pane offers to save attachments")
+	}
+}
+
+func TestPaneHints_mailListHasRaw(t *testing.T) {
+	km, _ := ui.LoadKeyMap("")
+	for _, pane := range []paneKind{paneMailList, panePreview} {
+		if hints := paneHints(km, pane, false); !hasHint(hints, "H", "Raw") {
+			t.Errorf("pane %d hints lack H/Raw: %+v", pane, hints)
+		}
+	}
+	if hasHint(paneHints(km, paneFolders, false), "H", "Raw") {
+		t.Error("the folder pane must not advertise H")
+	}
+}
+
+func TestHelp_listsRaw(t *testing.T) {
+	km, _ := ui.LoadKeyMap("")
+	found := false
+	for _, s := range helpSections(km) {
+		for _, e := range s.Entries {
+			if e.Key == "H" && e.Desc == "Raw message (all headers)" {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Error("? does not list H")
 	}
 }

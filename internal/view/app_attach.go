@@ -54,6 +54,9 @@ func (ra *RootApp) resumeAttach(env *mail.Envelope) {
 // bodyFailed reports a body that could not be downloaded: to the save or
 // open waiting for it, if any, else as any failed fetch. UI goroutine only.
 func (ra *RootApp) bodyFailed(acct *mail.Account, env *mail.Envelope, err error) {
+	if ra.rawPending != nil && ra.rawPending.ID == env.ID {
+		ra.rawPending = nil // a later load (s, o, b) must not open it unasked
+	}
 	if p := ra.attachPending; p != nil && p.env.ID == env.ID {
 		ra.attachPending = nil
 		ui.AppLog.Warn("[%s] fetch body: %v", acct.Name, err)

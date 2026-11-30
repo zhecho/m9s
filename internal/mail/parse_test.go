@@ -1,6 +1,7 @@
 package mail_test
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 
@@ -214,4 +215,15 @@ func pdfName(t *testing.T, msg *mail.Message) string {
 		}
 	}
 	return ""
+}
+
+// The raw source stays on the message, for the raw view (H).
+func TestParseMessage_keepsRaw(t *testing.T) {
+	raw := []byte("From: a@b.c\r\nSubject: x\r\n\r\nhi\r\n")
+	if m := mail.ParseMessage(&mail.Envelope{}, raw); !bytes.Equal(m.Raw, raw) {
+		t.Errorf("Raw = %q, want %q", m.Raw, raw)
+	}
+	if m := mail.ParseMessage(&mail.Envelope{}, nil); m.Raw != nil {
+		t.Errorf("Raw of a message never downloaded = %q, want nil", m.Raw)
+	}
 }

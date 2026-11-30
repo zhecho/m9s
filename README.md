@@ -945,6 +945,7 @@ These work from every pane:
 | `*` | Star / unstar the selected message (or conversation) |
 | `u` | Mark the selected message (or conversation) unread |
 | `b` | Open the selected message in your web browser, as its sender designed it (see below) |
+| `H` | Show the selected message's raw source: every header and the body as sent (see [Raw message](#raw-message)) |
 | `e` | Edit a draft (a Local Drafts entry, or a message in the Drafts folder) |
 | `s` | Save the selected message's attachments (see below) |
 | `o` | Open one of the selected message's attachments in its default app |
@@ -971,6 +972,26 @@ editor.
 The top bar always shows the keys that apply to the focused pane, using your
 own bindings if you changed them. It has room for the most used ones; `?`
 lists them all.
+
+### Raw message
+
+`H` on a message (in the mail list, the preview, or the reader) opens a page
+with its source exactly as received: every header (Received, List-Id, DKIM,
+…), a blank line, then the body as sent, base64 and quoted-printable parts
+included. The title names it and its size: ` raw: VIVACOM e-Faktura (48 KB) `.
+`j`/`k`, PgUp/PgDn and `g`/`G` scroll, and `←`/`→` scroll lines wider than
+the window (lines are not wrapped); `q` or `esc` goes back to where you pressed
+`H`. A message bigger than 1 MB (a PDF attached, say) shows its first MB, the
+headers always among it, and ends with `… 4.0 MB more not shown (the whole
+message is in the local copy)`. The text is shown as written (a `[` in a header stays
+a `[`); bytes that are not UTF-8, as in an old 8-bit header, show as `�`.
+Select with the mouse to copy, as anywhere: handy for writing a
+[mail rule](#mail-rules) from a header. While the message is still loading
+the bottom row says `Loading raw message…` and the page opens when it
+arrives (if a dialog or the `:` `/` prompt is open by then, it does not cover
+it: the bottom row says `Raw message ready: press H`); a message m9s has no content for (an offline conversation) says
+`raw message not downloaded yet`. On a Gmail conversation `H` shows the
+message the preview shows; in the reader, the one `tab` moved to.
 
 ### Move, archive, star, forward
 
@@ -1438,10 +1459,17 @@ the bottom row. Gmail's All Mail is not kept locally: `Rules can't run on
 All Mail`.
 
 **Missing folders.** A rule whose folder does not exist on the account is
-switched off: `rule newsletters off: no folder Newsletters on gmail`. It
-still holds its place, so mail it would take waits rather than going to a
-rule below it; once the folder exists (`n` in the Folders pane) it is
-sorted. Renaming a folder in m9s (`e`) changes the `move:` of the rules
+switched off: `rule newsletters off: no folder Newsletters on gmail`. Folder
+names must match exactly, case included; when a folder differs only in case
+(or is the one folder with that last part), m9s names it:
+`… on gmail (did you mean newsletters?)`. `r` on a folder says the same
+instead of `No rule matches`:
+`rule newsletters matches 11 messages, but there is no folder "Newsletters"
+(did you mean "newsletters"?)`, and when other rules act its dialog has a
+line `newsletters → no folder "Newsletters"  11 not moved`. Each is logged.
+The rule still holds its place, so mail it would take waits rather than
+going to a rule below it; once the folder exists (`n` in the Folders pane)
+it is sorted. Renaming a folder in m9s (`e`) changes the `move:` of the rules
 that move to it, or to its subfolders, in the config and at once. Deleting
 one (`d`) leaves them and says `rules newsletters still move to Newsletters
 — update them with :config`; this takes the place of the `Deleted…` text
@@ -1543,8 +1571,8 @@ goroutine 1 [select]: …
 
 If the screen does not answer within 2 seconds, the dump says so (`the UI
 goroutine did not answer within 2s: it is blocked`), and the stacks show
-where. The log (`l`) gets a line `debug dump written to …`. `kill -USR1
-<pid>` does the same as `m9s dump`. `dump` signals only the m9s that holds
+where. The log (`l`) gets a line `debug dump written to …`.
+`kill -USR1 <pid>` does the same as `m9s dump`. `dump` signals only the m9s that holds
 the lock (`m9s.lock`), never a process that reused an old pid. An m9s older
 than v1.8.1 has no dump and is ended by the signal. macOS and Linux only.
 

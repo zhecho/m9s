@@ -121,3 +121,37 @@ func TestMakePlan_envelopeRulesReadNoBodies(t *testing.T) {
 		t.Fatal("MakePlan read a body no rule needed")
 	}
 }
+
+// A rule whose folder is missing is not silent: the plan names it, how much
+// it matches, and the folder meant when only the case differs.
+func TestMakePlan_offRuleReportedWithSuggestion(t *testing.T) {
+	f := &fakeAcct{folders: []string{"INBOX", "Residential Services/SofiskaVoda"}}
+	voda := config.Rule{Name: "voda", When: []config.Condition{{Headers: []string{"From"}, Regex: "voda"}}, Move: "Residential Services/Sofiskavoda"}
+	r, st, _ := harness(t, f, voda)
+	_ = st.AddMessages(acctName, "INBOX", []*mail.Envelope{inboxEnv("v1", 20, "e@voda.bg", "a"), inboxEnv("v2", 21, "e@voda.bg", "b")})
+	p, err := r.MakePlan(acctName, "INBOX")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Steps) != 0 {
+		t.Fatalf("steps = %d, want none: the folder is missing", len(p.Steps))
+	}
+	if len(p.Off) != 1 || p.Off[0].Rule.Name != "voda" || p.Off[0].Units != 2 {
+		t.Fatalf("off = %+v, want voda with 2", p.Off)
+	}
+	want := `rule voda matches 2 messages, but there is no folder "Residential Services/Sofiskavoda" (did you mean "Residential Services/SofiskaVoda"?)`
+	if got := p.Off[0].Text; got != want {
+		t.Errorf("text =\n%s\nwant\n%s", got, want)
+	}
+}
+
+// Without a folder of that name in another case there is no suggestion.
+func TestMakePlan_offRuleWithoutSuggestion(t *testing.T) {
+	f := &fakeAcct{folders: []string{"INBOX"}}
+	r, _, _ := harness(t, f, newsRule()) // the harness's "old" message is a newsletter
+	p, _ := r.MakePlan(acctName, "INBOX")
+	want := `rule newsletters matches 1 message, but there is no folder "Newsletters"`
+	if len(p.Off) != 1 || p.Off[0].Text != want {
+		t.Fatalf("off = %+v, want %q", p.Off, want)
+	}
+}

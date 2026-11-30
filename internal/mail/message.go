@@ -98,6 +98,8 @@ type Message struct {
 	Headers []HeaderField
 	Size    int
 	Parts   []Part
+	// Raw is the message exactly as received; nil for one never downloaded.
+	Raw []byte
 }
 
 // HeaderField is one header field as received: Raw keeps its folded lines

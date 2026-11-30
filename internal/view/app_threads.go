@@ -159,6 +159,7 @@ func (ra *RootApp) conversationArrived(acct *mail.Account, folder *mail.Folder, 
 		ra.browserPending = nil
 		ra.showInBrowser(ra.currentMsg)
 	}
+	ra.openPendingRaw(env, ra.currentMsg)
 }
 
 // markThreadRead marks every message of a conversation read, then refreshes

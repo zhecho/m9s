@@ -392,3 +392,15 @@ func TestRunner_waitsForTheFolderList(t *testing.T) {
 		t.Fatalf("calls = %v", f.called())
 	}
 }
+
+// The automatic run's warning suggests the folder meant, too.
+func TestRunner_offRuleWarningSuggestsFolder(t *testing.T) {
+	f := &fakeAcct{folders: []string{"INBOX", "newsletters"}}
+	r, st, h := harness(t, f, newsRule())
+	run(r)
+	_ = st.AddMessages(acctName, "INBOX", []*mail.Envelope{inboxEnv("n1", 20, "news@x.io", "d")})
+	run(r)
+	if want := "rule newsletters off: no folder Newsletters on a (did you mean newsletters?)"; !slices.Equal(h.warns, []string{want}) {
+		t.Fatalf("warns = %q, want %q", h.warns, want)
+	}
+}

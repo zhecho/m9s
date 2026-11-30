@@ -20,6 +20,7 @@ func ParseMessage(env *Envelope, raw []byte) *Message {
 		msg.Headers = headerFields(raw)
 		msg.Size = len(raw)
 		msg.Parts = mimeParts(raw)
+		msg.Raw = raw
 	}
 	return msg
 }

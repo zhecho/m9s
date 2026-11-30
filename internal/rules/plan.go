@@ -25,10 +25,21 @@ type Plan struct {
 	Counts          map[string]int // rule name → units
 	Order           []*Rule        // the rules with a count, in rule order
 	NotChecked      int            // units a rule would need the content of, not downloaded yet
+	Off             []Off          // rules that match but cannot act, in rule order
 
 	dest    map[*Rule]string
 	noMatch []string // RulesKeys of messages no rule takes
 	convs   bool
+}
+
+// Off is a rule that matches mail of the folder but cannot act on it: no
+// folder of the account is named its move:. Text says so, with the folder
+// it most likely means.
+type Off struct {
+	Rule  *Rule
+	Units int
+	Meant string // the folder move: most likely means; "" when none is close
+	Text  string
 }
 
 // MakePlan decides every stored message of folder from the local copy
@@ -67,7 +78,7 @@ func (r *Runner) MakePlan(name, folder string) (Plan, error) {
 	}
 	_, threads := acct.(msync.Threads)
 	convs := threads && msync.ShowsConversations(acct, folder)
-	all, noMatch := plan(ds, dest, convs)
+	all, held, noMatch := plan(ds, dest, convs)
 	var jobs []job
 	for _, j := range all {
 		if !j.rule.Delete && j.dest == folder {
@@ -95,6 +106,7 @@ func (r *Runner) MakePlan(name, folder string) (Plan, error) {
 			p.Order = append(p.Order, rule)
 		}
 	}
+	p.Off = offRules(acct, rules, held, convs)
 	return p, nil
 }
 
@@ -147,4 +159,35 @@ func (r *Runner) Apply(ctx context.Context, p Plan, progress func(int)) map[stri
 		_ = r.st.MarkRulesSeen(a.name, append(seen, p.noMatch...))
 	}
 	return failed
+}
+
+// offRules counts the held jobs per rule and words each: "rule voda
+// matches 11 conversations, but there is no folder "Bills" (did you mean
+// "bills"?)".
+func offRules(acct msync.Account, rules []*Rule, held []job, convs bool) []Off {
+	units := map[*Rule]int{}
+	for _, j := range held {
+		units[j.rule]++
+	}
+	var out []Off
+	for _, rule := range rules {
+		n := units[rule]
+		if n == 0 {
+			continue
+		}
+		noun := "message"
+		if convs {
+			noun = "conversation"
+		}
+		if n != 1 {
+			noun += "s"
+		}
+		text := fmt.Sprintf("rule %s matches %d %s, but there is no folder %q", rule.Name, n, noun, rule.Move)
+		meant := suggestFolder(acct, rule.Move)
+		if meant != "" {
+			text += fmt.Sprintf(" (did you mean %q?)", meant)
+		}
+		out = append(out, Off{Rule: rule, Units: n, Meant: meant, Text: text})
+	}
+	return out
 }

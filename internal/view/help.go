@@ -72,6 +72,7 @@ func helpSections(km ui.KeyMap) []helpSection {
 			{k(ui.ActionMarkUnread), "Mark unread"},
 			{k(ui.ActionEdit), "Edit draft"},
 			{k(ui.ActionOpenBrowser), "Open in browser"},
+			{k(ui.ActionRaw), "Raw message (all headers)"},
 			{k(ui.ActionSaveAttachments), "Save attachments"},
 			{k(ui.ActionOpenAttachment), "Open attachment"},
 			{k(ui.ActionStar), "Star"},

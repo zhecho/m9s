@@ -72,7 +72,10 @@ func paneHints(km ui.KeyMap, pane paneKind, canEdit bool) []ui.KeyHint {
 		{Key: km.KeyFor(ui.ActionOpenAttachment), Desc: "Open"},
 	}
 	if canEdit {
+		// The header has room for one more: a local draft has no raw source.
 		hints = append(hints, ui.KeyHint{Key: km.KeyFor(ui.ActionEdit), Desc: "Edit"})
+	} else {
+		hints = append(hints, ui.KeyHint{Key: km.KeyFor(ui.ActionRaw), Desc: "Raw"})
 	}
 	return hints
 }

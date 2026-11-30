@@ -187,6 +187,35 @@ func destinations(acct msync.Account, rules []*Rule) map[*Rule]string {
 	return out
 }
 
+// suggestFolder is the folder of acct that move most likely means when no
+// folder is named move: the same name in another case ("SofiskaVoda" for
+// "Sofiskavoda"), or failing that the one folder whose last level is.
+// "" when there is none.
+func suggestFolder(acct msync.Account, move string) string {
+	fa, ok := acct.(msync.FolderAdmin)
+	if !ok {
+		return ""
+	}
+	all := fa.AllFolders()
+	for _, f := range all {
+		if strings.EqualFold(slashName(f), move) {
+			return slashName(f)
+		}
+	}
+	last := move[strings.LastIndex(move, "/")+1:]
+	var found []string
+	for _, f := range all {
+		name := slashName(f)
+		if strings.EqualFold(name[strings.LastIndex(name, "/")+1:], last) {
+			found = append(found, name)
+		}
+	}
+	if len(found) == 1 {
+		return found[0]
+	}
+	return ""
+}
+
 // slashName is a folder name with "/" between levels.
 func slashName(f *mail.Folder) string {
 	if f.Delimiter == "" || f.Delimiter == "/" {
@@ -276,7 +305,11 @@ func (r *Runner) sortNew(ctx context.Context, a *account) (warns []string, summa
 				d.held = true
 				if !a.warned[o.Rule.Name] {
 					a.warned[o.Rule.Name] = true
-					warns = append(warns, fmt.Sprintf("rule %s off: no folder %s on %s", o.Rule.Name, o.Rule.Move, name))
+					text := fmt.Sprintf("rule %s off: no folder %s on %s", o.Rule.Name, o.Rule.Move, name)
+					if meant := suggestFolder(acct, o.Rule.Move); meant != "" {
+						text += " (did you mean " + meant + "?)"
+					}
+					warns = append(warns, text)
 				}
 			}
 		}

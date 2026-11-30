@@ -433,7 +433,7 @@ func (r *tocRig) wheel(p tview.Primitive, n int) {
 
 func TestHelpToc_wheelOverTextMovesHighlight(t *testing.T) {
 	r := newTocRig(t, 120, 30)
-	r.wheel(r.hv.body, 150)
+	r.wheel(r.hv.body, r.hv.entries[2].line+10) // past Animals, however long the shortcuts are
 	r.draw()
 	if r.top() <= r.hv.entries[2].line {
 		t.Fatalf("wheel did not scroll past Animals: top %d", r.top())

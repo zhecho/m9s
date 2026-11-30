@@ -227,3 +227,18 @@ func TestLoadKeyMap_bOpensTheBrowserAndCanBeRebound(t *testing.T) {
 		t.Errorf("rebound key = %q, want v", km.KeyFor(ui.ActionOpenBrowser))
 	}
 }
+
+func TestKeyMap_HIsRaw(t *testing.T) {
+	km, _ := ui.LoadKeyMap("")
+	if got := km.Lookup(tcell.NewEventKey(tcell.KeyRune, 'H', tcell.ModNone)); got != ui.ActionRaw {
+		t.Errorf("H = %q, want %q", got, ui.ActionRaw)
+	}
+	path := filepath.Join(t.TempDir(), "keybindings.yaml")
+	if err := os.WriteFile(path, []byte("raw: Y\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	km, _ = ui.LoadKeyMap(path)
+	if got := km.KeyFor(ui.ActionRaw); got != "Y" {
+		t.Errorf("rebound raw = %q, want Y", got)
+	}
+}

@@ -3,6 +3,7 @@ package view
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/zhecho/m9s/internal/config"
@@ -92,4 +93,25 @@ func TestRules_noMatchFlash(t *testing.T) {
 	ra.folders.SelectFolder("INBOX")
 	sendRune(ra, 'r')
 	runUntil(t, queued, "no-match flash", flashIs(ra, "No rule matches in INBOX"))
+}
+
+// r with only a rule whose folder is missing says so, not "No rule matches".
+func TestRules_offRuleFlash(t *testing.T) {
+	ra, _, queued := rulesApp(t, config.Rule{Name: "news", When: []config.Condition{{Headers: []string{"From"}, Regex: "news@"}}, Move: "newsletters"})
+	ra.folders.SelectFolder("INBOX")
+	sendRune(ra, 'r')
+	want := `rule news matches 2 messages, but there is no folder "newsletters" (did you mean "Newsletters"?)`
+	runUntil(t, queued, "off-rule flash", flashIs(ra, want))
+}
+
+// When other rules act, the dialog lists the rule that cannot.
+func TestRules_offRuleInDialog(t *testing.T) {
+	off := config.Rule{Name: "bob", When: []config.Condition{{Headers: []string{"From"}, Regex: "bob@"}}, Move: "Bobs"}
+	ra, _, queued := rulesApp(t, newsletterRule(), off)
+	ra.folders.SelectFolder("INBOX")
+	sendRune(ra, 'r')
+	runUntil(t, queued, "plan dialog", func() bool { return ra.uiApp.Pages.HasPage("delete-modal") })
+	if text := ra.testDeleteModalText; !strings.Contains(text, `bob → no folder "Bobs"  1 not moved`) {
+		t.Errorf("dialog =\n%s", text)
+	}
 }
