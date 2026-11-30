@@ -1708,11 +1708,24 @@ than v1.8.1 has no dump and is ended by the signal. macOS and Linux only.
 
 After you close the editor, m9s asks:
 
-- **Send** — send it now;
+- **Send** — send it now. Until it is sent it waits in Local Drafts, so a
+  send that fails leaves it there; it is not marked Local Draft, so like a
+  Server Draft it is uploaded at the next sync;
 - **Server Draft** — keep it, and upload it to Server Drafts straight away;
-- **Local Draft** — keep it only on this machine; it is never uploaded.
+- **Local Draft** — keep it only on this machine; it is never uploaded;
+- **Discard** (or `esc`) — keep nothing. An edited draft stays as it was
+  before, and its copy on the server is not touched.
 
-Either way m9s then syncs by itself, as if you had pressed `S`: a Server
+Nothing is saved before you choose. A new message, reply or forward closed
+without writing it (`:q!`, or an editor that writes back exactly the same
+bytes) keeps nothing and is not asked about: the bottom row says
+`Not changed — nothing kept`. Vim's `:wq` may add a final newline, which
+counts as a change, so use `:q!`. A draft you edit with `e` is still asked
+about when unchanged, so it can be sent as it is. A message whose body is
+left empty is not kept and nothing is asked (a draft emptied with `e` stays
+as it was).
+
+After **Server Draft** or **Local Draft** m9s then syncs by itself, as if you had pressed `S`: a Server
 Draft is uploaded first, then all folder counts and the open folder's list are
 refreshed. If the account is disconnected, the Server Draft is uploaded as
 soon as it reconnects.

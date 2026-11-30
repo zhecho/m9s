@@ -41,7 +41,7 @@ func TestShowSendModal_keepDraft(t *testing.T) {
 	var sendCalled bool
 	ra.sendFn = func(smtpadapter.Draft, string, string) { sendCalled = true }
 
-	ra.showSendModal(d, id, "test")
+	ra.showSendModal(pendingDraft{draft: d, acct: "test", localID: id})
 
 	// Trigger "Server Draft"
 	ra.testModalDone(1, "Server Draft")
@@ -86,7 +86,7 @@ func TestShowSendModal_send(t *testing.T) {
 		}
 	}
 
-	ra.showSendModal(d, id, "test")
+	ra.showSendModal(pendingDraft{draft: d, acct: "test", localID: id})
 
 	// Trigger "Send"
 	ra.testModalDone(0, "Send")
@@ -375,7 +375,7 @@ func TestShowSendModal_noDraftStore_discard(t *testing.T) {
 	ra.sendFn = func(smtpadapter.Draft, string, string) { sendCalled = true }
 
 	d := smtpadapter.Draft{Subject: "no store"}
-	ra.showSendModal(d, "", "test")
+	ra.showSendModal(pendingDraft{draft: d, acct: "test"})
 
 	// Press "Discard" — should not send, modal removed
 	ra.testModalDone(0, "Discard")
@@ -403,7 +403,7 @@ func TestShowSendModal_noDraftStore_send(t *testing.T) {
 	ra.sendFn = func(dr smtpadapter.Draft, _, _ string) { sentDraft = &dr }
 
 	d := smtpadapter.Draft{Subject: "no store send"}
-	ra.showSendModal(d, "", "test")
+	ra.showSendModal(pendingDraft{draft: d, acct: "test"})
 	ra.testModalDone(0, "Send")
 
 	if sentDraft == nil {

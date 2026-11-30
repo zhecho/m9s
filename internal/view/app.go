@@ -1,6 +1,7 @@
 package view
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -724,6 +725,12 @@ func (ra *RootApp) clearFilter() {
 
 func (ra *RootApp) wireKeys() {
 	ra.uiApp.SetInputCapture(func(event *tcell.EventKey) *tcell.EventKey {
+		// The Send/Draft question holds the edited text only in memory:
+		// Ctrl-C there must not quit (tview stops on it) and lose it.
+		if event.Key() == tcell.KeyCtrlC && ra.uiApp.Pages.HasPage("send-modal") {
+			ra.uiApp.StatusBar.Info("Choose Send, a draft or Discard first")
+			return nil
+		}
 		// When a modal is present, pass all events through to it.
 		// This prevents Tab/keys from escaping to other panes.
 		if ra.overlayOpen() {
@@ -1584,9 +1591,9 @@ func (ra *RootApp) runEditor(d smtpadapter.Draft, localID, supersede string) {
 
 	var (
 		parsed     smtpadapter.Draft
-		savedID    string
 		suspendErr string
 		acctName   string
+		unchanged  bool // a new message closed without writing (:q!)
 	)
 	ra.uiApp.Suspend(func() {
 		parts := strings.Fields(editor)
@@ -1600,6 +1607,10 @@ func (ra *RootApp) runEditor(d smtpadapter.Draft, localID, supersede string) {
 		data, readErr := os.ReadFile(tmpName)
 		if readErr != nil {
 			suspendErr = "read draft: " + readErr.Error()
+			return
+		}
+		if bytes.Equal(data, eml) && localID == "" && supersede == "" {
+			unchanged = true // an existing draft is still asked about: it may be sent as it is
 			return
 		}
 		p, parseErr := smtpadapter.ParseDraft(data)
@@ -1618,49 +1629,65 @@ func (ra *RootApp) runEditor(d smtpadapter.Draft, localID, supersede string) {
 			return
 		}
 		acctName = acct.Name // captured unconditionally so sendDraft uses the right account
-
-		if ra.draftStore != nil {
-			if localID != "" {
-				prev, updErr := ra.draftStore.Update(acctName, localID, parsed)
-				if updErr != nil {
-					suspendErr = "draft save failed: " + updErr.Error()
-					return
-				}
-				savedID = localID
-				if supersede == "" {
-					supersede = prev
-				}
-				return
-			}
-			id, saveErr := ra.draftStore.Save(acctName, parsed)
-			if saveErr != nil {
-				suspendErr = "draft save failed: " + saveErr.Error()
-				return
-			}
-			savedID = id
-		}
 	})
 
 	if suspendErr != "" {
 		ra.uiApp.StatusBar.Error(suspendErr)
 		return
 	}
+	if unchanged {
+		ra.uiApp.StatusBar.Info("Not changed — nothing kept")
+		return
+	}
 	if strings.TrimSpace(parsed.Body) == "" {
 		return // empty — nothing to do
 	}
-	ra.folders.RefreshDrafts()
-	if supersede != "" && savedID != "" {
-		if eng, ok := ra.engines[acctName]; ok {
-			go func() {
-				if err := eng.DeleteDraftCopy(context.Background(), supersede); err != nil {
-					ra.uiApp.QueueUpdateDraw(func() { // also logs
-						ra.uiApp.StatusBar.Error(fmt.Sprintf("draft: the replaced server copy (id %s) was not removed: %v", supersede, err))
-					})
-				}
-			}()
+	ra.showSendModal(pendingDraft{draft: parsed, acct: acctName, localID: localID, supersede: supersede})
+}
+
+// pendingDraft is an edited draft not saved yet: it is saved only when the
+// user picks Send, Server Draft or Local Draft.
+type pendingDraft struct {
+	draft     smtpadapter.Draft
+	acct      string
+	localID   string // the local draft it replaces; "" for a new one
+	supersede string // a server copy it replaces, removed once it is saved
+}
+
+// savePending saves p in the local draft store (replacing p.localID when
+// set) and then removes the server copy it replaces — p.supersede, or the
+// edited local draft's previous upload — in the background: that is not a
+// deletion, so it does not go to Deleted Items. It returns the local id.
+func (ra *RootApp) savePending(p pendingDraft) (string, error) {
+	id, supersede := p.localID, p.supersede
+	if id != "" {
+		prev, err := ra.draftStore.Update(p.acct, id, p.draft)
+		if err != nil {
+			return "", err
 		}
+		if supersede == "" {
+			supersede = prev
+		}
+	} else {
+		saved, err := ra.draftStore.Save(p.acct, p.draft)
+		if err != nil {
+			return "", err
+		}
+		id = saved
 	}
-	ra.showSendModal(parsed, savedID, acctName)
+	if ra.folders != nil {
+		ra.folders.RefreshDrafts()
+	}
+	if eng, ok := ra.engines[p.acct]; ok && supersede != "" {
+		go func() {
+			if err := eng.DeleteDraftCopy(context.Background(), supersede); err != nil {
+				ra.uiApp.QueueUpdateDraw(func() { // also logs
+					ra.uiApp.StatusBar.Error(fmt.Sprintf("draft: the replaced server copy (id %s) was not removed: %v", supersede, err))
+				})
+			}
+		}()
+	}
+	return id, nil
 }
 
 // editSelected handles e: edit the local draft under the folder cursor, or
@@ -1847,24 +1874,38 @@ func (ra *RootApp) syncAfterKeep(acctName string, upload bool, done string) {
 
 // showSendModal displays a tview Modal asking the user whether to send the
 // just-saved draft or keep it locally. acctName is used for draft deletion.
-func (ra *RootApp) showSendModal(d smtpadapter.Draft, draftID, acctName string) {
-	buttons := []string{"Send", "Server Draft", "Local Draft"}
+func (ra *RootApp) showSendModal(p pendingDraft) {
+	buttons := []string{"Send", "Server Draft", "Local Draft", "Discard"}
 	modalText := "Send now?\n\nOr keep it as a draft: on the server, or only on this machine."
 	if ra.draftStore == nil {
 		buttons = []string{"Send", "Discard"}
 		modalText = "Send now?"
 	}
+	// save keeps the text in the local store; false when that failed (said).
+	save := func() (string, bool) {
+		if ra.draftStore == nil {
+			return "", true
+		}
+		id, err := ra.savePending(p)
+		if err != nil {
+			ra.uiApp.StatusBar.Error("draft save failed: " + err.Error())
+			return "", false
+		}
+		return id, true
+	}
 	doneFn := func(_ int, label string) {
 		ra.uiApp.Pages.RemovePage("send-modal")
 		switch label {
-		case "Send":
-			ra.sendFn(d, draftID, acctName)
-		case "Server Draft":
-			ra.keepDraft(acctName, draftID, true)
-		case "Local Draft":
-			ra.keepDraft(acctName, draftID, false)
-			// "Discard" — do nothing, no flash
+		case "Send": // kept as a Local Draft until sent: a failed send loses nothing
+			if id, ok := save(); ok {
+				ra.sendFn(p.draft, id, p.acct)
+			}
+		case "Server Draft", "Local Draft":
+			if id, ok := save(); ok {
+				ra.keepDraft(p.acct, id, label == "Server Draft")
+			}
 		}
+		// "Discard" or esc (""): nothing was saved and nothing is
 	}
 	ra.testModalDone = doneFn
 	ra.testModalButtons = buttons

@@ -95,6 +95,13 @@ func fakeEditor(t *testing.T, capture string) string {
 cap="$1"; f="$2"
 n=$(ls "$cap".* 2>/dev/null | wc -l | tr -d ' ')
 cp "$f" "$cap.$n"
+if [ -n "$FLOW_KEEP" ]; then
+  exit 0 # :q! — the file stays as m9s wrote it
+fi
+if [ -n "$FLOW_REWRITE" ]; then
+  cat "$f" > "$f.tmp" && mv "$f.tmp" "$f" # :wq without an edit: the same bytes
+  exit 0
+fi
 if [ -n "$FLOW_RAW_FILE" ]; then
   cp "$FLOW_RAW_FILE" "$f" # exact bytes, as a real editor saved them
   exit 0
@@ -723,4 +730,43 @@ func TestSelection_dragInPreviewCopiesItsText(t *testing.T) {
 	h.eventually("status says copied", func() bool {
 		return strings.Contains(h.ra.uiApp.StatusBar.FlashText(), "Copied 11 characters")
 	})
+}
+
+// launchReply opens the editor on a reply, as r does.
+func (h *flowHarness) launchReply() {
+	h.onUI(func() {
+		h.ra.launchEditor(smtpadapter.Draft{To: []string{"a@x.io"}, Subject: "Re: hi", Body: "> quoted"})
+	})
+}
+
+func TestDraftFlow_unchangedReplyKeepsNothing(t *testing.T) {
+	for _, env := range []string{"FLOW_KEEP", "FLOW_REWRITE"} {
+		t.Run(env, func(t *testing.T) {
+			t.Setenv(env, "1")
+			h := newFlowHarness(t)
+			h.eventually("connected", func() bool { return h.ra.currentFolder != nil })
+			h.launchReply()
+			h.eventually("not-changed notice", func() bool {
+				return h.ra.uiApp.StatusBar.FlashText() == "Not changed — nothing kept"
+			})
+			if h.ra.uiApp.Pages.HasPage("send-modal") || len(h.localDrafts()) != 0 {
+				t.Fatalf("asked %v, drafts %d", h.ra.uiApp.Pages.HasPage("send-modal"), len(h.localDrafts()))
+			}
+		})
+	}
+}
+
+func TestDraftFlow_unchangedExistingDraftStillAsks(t *testing.T) {
+	h := newFlowHarness(t)
+	h.eventually("connected", func() bool { return h.ra.currentFolder != nil })
+	h.onUI(func() { h.ra.uiApp.SetFocus(h.ra.maillist) })
+	h.key('c')
+	h.eventually("question after composing", func() bool { return h.ra.uiApp.Pages.HasPage("send-modal") })
+	h.onUI(func() { h.ra.testModalDone(2, "Local Draft") })
+	h.eventually("local draft kept", func() bool { return len(h.localDrafts()) == 1 })
+
+	t.Setenv("FLOW_KEEP", "1")
+	h.putCursorOnLocalDraft()
+	h.key('e')
+	h.eventually("question for the unchanged draft", func() bool { return h.ra.uiApp.Pages.HasPage("send-modal") })
 }

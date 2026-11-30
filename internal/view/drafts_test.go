@@ -17,6 +17,12 @@ import (
 // draftsApp has INBOX open with a previewed message, and one local draft.
 func draftsApp(t *testing.T) (*RootApp, *draft.Store) {
 	t.Helper()
+	return draftsAppWith(t, nil)
+}
+
+// draftsAppWith is draftsApp whose engine is wrap(engine) from the start.
+func draftsAppWith(t *testing.T, wrap func(msync.Account) msync.Account) (*RootApp, *draft.Store) {
+	t.Helper()
 	ds := draft.NewStore(t.TempDir())
 	if _, err := ds.Save("test", smtpadapter.Draft{Subject: "unsent reply", Body: "x"}); err != nil {
 		t.Fatal(err)
@@ -27,6 +33,9 @@ func draftsApp(t *testing.T) (*RootApp, *draft.Store) {
 	// An engine that is never started: deleteMessage reaches its modal
 	// without any network, exactly as it does for a connected account.
 	engines := map[string]msync.Account{"test": msync.NewEngine(acct.Config, make(chan msync.Event, 8))}
+	if wrap != nil {
+		engines["test"] = wrap(engines["test"])
+	}
 	ra := NewRootApp(ui.NewApp(skin, km), &config.Config{}, mail.NewManager([]*mail.Account{acct}),
 		engines, ds, make(chan msync.Event))
 	ra.handleEvent(msync.FoldersUpdated{AccountName: "test", Folders: testFolders("INBOX")})
@@ -214,9 +223,9 @@ func TestSendModal_offersServerAndLocalDraft(t *testing.T) {
 	ra, ds := draftsApp(t)
 	id, _ := ds.Save("test", smtpadapter.Draft{Subject: "new", Body: "b"})
 
-	ra.showSendModal(smtpadapter.Draft{Subject: "new", Body: "b"}, id, "test")
+	ra.showSendModal(pendingDraft{draft: smtpadapter.Draft{Subject: "new", Body: "b"}, acct: "test", localID: id})
 
-	want := []string{"Send", "Server Draft", "Local Draft"}
+	want := []string{"Send", "Server Draft", "Local Draft", "Discard"}
 	if strings.Join(ra.testModalButtons, ",") != strings.Join(want, ",") {
 		t.Errorf("buttons = %v, want %v", ra.testModalButtons, want)
 	}
@@ -237,7 +246,7 @@ func metaByID(t *testing.T, ds *draft.Store, id string) draft.Meta {
 func TestSendModal_localDraftStaysLocal(t *testing.T) {
 	ra, ds := draftsApp(t)
 	id, _ := ds.Save("test", smtpadapter.Draft{Subject: "mine", Body: "b"})
-	ra.showSendModal(smtpadapter.Draft{Subject: "mine", Body: "b"}, id, "test")
+	ra.showSendModal(pendingDraft{draft: smtpadapter.Draft{Subject: "mine", Body: "b"}, acct: "test", localID: id})
 
 	ra.testModalDone(2, "Local Draft")
 
@@ -253,7 +262,7 @@ func TestSendModal_serverDraftClearsLocalOnly(t *testing.T) {
 	ra, ds := draftsApp(t)
 	id, _ := ds.Save("test", smtpadapter.Draft{Subject: "mine", Body: "b"})
 	_ = ds.SetLocalOnly("test", id, true) // it was a Local Draft before this edit
-	ra.showSendModal(smtpadapter.Draft{Subject: "mine", Body: "b"}, id, "test")
+	ra.showSendModal(pendingDraft{draft: smtpadapter.Draft{Subject: "mine", Body: "b"}, acct: "test", localID: id})
 
 	ra.testModalDone(1, "Server Draft")
 
