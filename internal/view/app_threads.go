@@ -174,13 +174,26 @@ func (ra *RootApp) markThreadRead(th msync.Threads, folder string, env *mail.Env
 	}
 }
 
-// openReader shows the selected conversation full screen. Only a
-// conversation row opens it: on a message row Enter does nothing, as before.
+// openReader shows the selected row full screen: a conversation (Gmail)
+// or a single message (IMAP, Outlook). A body still downloading shows its
+// header until it arrives (bodyArrived).
 func (ra *RootApp) openReader() bool {
-	if _, _, _, _, ok := ra.selectedConversation(); !ok || ra.conv == nil {
-		return false
+	if _, _, _, _, ok := ra.selectedConversation(); ok {
+		if ra.conv == nil {
+			return false
+		}
+		ra.reader.ShowConversation(ra.conv, false)
+	} else {
+		env := ra.selectedEnv
+		if env == nil || ra.pane == paneFolders {
+			return false
+		}
+		msg := ra.currentMsg // nil until env's body arrives (onEnvelopeSelected)
+		if msg == nil {
+			msg = &mail.Message{Envelope: env, TextBody: "loading…"}
+		}
+		ra.reader.ShowMessage(msg)
 	}
-	ra.reader.ShowConversation(ra.conv, false)
 	ra.uiApp.Pages.SwitchToPage(pageReader)
 	ra.uiApp.SetFocus(ra.reader)
 	return true

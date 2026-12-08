@@ -233,7 +233,9 @@ func TestReplyUsesExpandedMessage(t *testing.T) {
 	}
 }
 
-func TestEnterOnIMAPListDoesNotOpenReader(t *testing.T) {
+// Enter on a message row (IMAP, Outlook) opens it full screen; a body
+// still downloading shows the header, then the body once it arrives.
+func TestEnterOnMessageRowOpensReader(t *testing.T) {
 	ra := newWiredRootApp(t, "test")
 	stub := &stubAccount{rows: peopleEnvelopes()}
 	ra.engines["test"] = stub
@@ -242,10 +244,20 @@ func TestEnterOnIMAPListDoesNotOpenReader(t *testing.T) {
 	ra.uiApp.SetFocus(ra.maillist)
 	ra.showEnvelopes(onScreen(stub.rows))
 	ra.maillist.Select(0, 0)
-	ra.currentMsg = &mail.Message{Envelope: ra.selectedEnv, TextBody: "hi"}
+	env := ra.selectedEnv
+	if env == nil || ra.currentMsg != nil {
+		t.Fatalf("selected %v, body %v: want a row whose body has not arrived", env, ra.currentMsg)
+	}
 	sendKey(ra, tcell.KeyEnter)
-	if page, _ := ra.uiApp.Pages.GetFrontPage(); page != pageMain {
-		t.Fatalf("Enter on an IMAP message shows %q; it must do nothing, as before", page)
+	if page, _ := ra.uiApp.Pages.GetFrontPage(); page != pageReader {
+		t.Fatalf("Enter on a message shows %q, want the reader", page)
+	}
+	if text := ra.reader.GetText(true); !strings.Contains(text, env.Subject) || !strings.Contains(text, "loading") {
+		t.Fatalf("reader before the body = %q", text)
+	}
+	ra.bodyArrived(ra.manager.Active(), ra.currentFolder, env, &mail.Message{Envelope: env, TextBody: "the body"})
+	if text := ra.reader.GetText(true); !strings.Contains(text, "the body") {
+		t.Fatalf("reader after the body = %q", text)
 	}
 }
 

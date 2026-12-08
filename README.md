@@ -958,7 +958,7 @@ These work from every pane:
 | `:` | Command prompt: switch to an account or folder by name; `:help` lists every shortcut |
 | `/` | Filter the whole folder, in the local copy (see [`/` filter](#-filter)) |
 | `\` | Search the server (see [`\` server search](#-server-search)) |
-| `enter` | Open the folder under the cursor; on a Gmail conversation, open it in the reader |
+| `enter` | Open the folder under the cursor; on a message or Gmail conversation, open it full screen in the reader (`q` or `esc` closes it) |
 | `L` | Labels (Gmail) or categories (Outlook) of the selected message: pick them in a list |
 | `c` | Compose new message |
 | `r` / `R` | Reply / reply-all to the selected message; in the Folders pane `r` applies the [mail rules](#mail-rules) to the folder |
@@ -1848,8 +1848,6 @@ New providers:
 
 Not implemented yet:
 
-- The full-screen reader opens Gmail conversations only; on an IMAP or
-  Outlook message `enter` does nothing yet (the preview shows it).
 - Forward does not carry attachments, and compose cannot attach files.
 - `J`/`K` (scroll the preview) and `h` (focus left) are in the keymap but do
   nothing yet.

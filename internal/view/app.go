@@ -1438,6 +1438,9 @@ func (ra *RootApp) bodyArrived(acct *mail.Account, folder *mail.Folder, env *mai
 		ra.maillist.Redraw()
 	}
 	ra.preview.ShowMessage(msg)
+	if page, _ := ra.uiApp.Pages.GetFrontPage(); page == pageReader {
+		ra.reader.ShowMessage(msg)
+	}
 	ra.resumeAttach(env)
 	if ra.browserPending == env {
 		ra.browserPending = nil
