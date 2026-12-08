@@ -115,7 +115,9 @@ func folderPath(id string) string { return "/me/mailFolders/" + url.PathEscape(i
 // Delta returns what changed in a folder since link, Graph's delta link from
 // the previous round ("" for a first round, which returns every message),
 // and the link for the next round. removed holds ids that left the folder
-// (deleted or moved away). An expired link gives ErrSyncReset.
+// (deleted or moved away). An expired link gives ErrSyncReset. Every
+// changed message comes with all its properties, fetched when the round
+// gave only some.
 func (c *Client) Delta(ctx context.Context, folderID, link string) (changed []Msg, removed []string, next string, err error) {
 	u := c.url(folderPath(folderID) + "/messages/delta?$select=" + qv(msgSelect))
 	if link != "" {
@@ -156,9 +158,23 @@ func (c *Client) Delta(ctx context.Context, folderID, link string) (changed []Ms
 	}
 	kept := changed[:0]
 	for _, m := range changed {
-		if m.ID != "" {
-			kept = append(kept, m)
+		if m.ID == "" {
+			continue
 		}
+		if m.Received.IsZero() {
+			// Outlook answers some changes (a read-state change) with the id
+			// and the changed properties only: fetch the whole message.
+			full, err := c.Get(ctx, m.ID)
+			if errors.Is(err, ErrNotFound) {
+				state[m.ID] = -1 // gone since
+				continue
+			}
+			if err != nil {
+				return nil, nil, "", err
+			}
+			m = full
+		}
+		kept = append(kept, m)
 	}
 	for id, idx := range state {
 		if idx < 0 {

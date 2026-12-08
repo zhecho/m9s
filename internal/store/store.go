@@ -723,6 +723,19 @@ func (s *Store) FolderCursor(account, folder string) string {
 	return cursor
 }
 
+// HasUndated reports whether a folder holds a row with no date (a sort key
+// before 1970), which no provider stores for a whole envelope.
+func (s *Store) HasUndated(account, folder string) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var one int
+	err := s.db.QueryRow("SELECT 1 FROM messages WHERE account = ? AND folder = ? AND sort_key < 0 LIMIT 1", account, folder).Scan(&one)
+	return err == nil
+}
+
 // SetFolderCursor records where a folder's incremental sync got to,
 // keeping its UIDVALIDITY.
 func (s *Store) SetFolderCursor(account, folder, cursor string) error {

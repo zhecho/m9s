@@ -278,6 +278,45 @@ func TestMicrosoftEngine_pollAppliesDelta(t *testing.T) {
 	})
 }
 
+// Reading a message makes Outlook's next delta round give its id and
+// isRead only: the row keeps its subject, sender and date.
+func TestMicrosoftEngine_readChangeKeepsEnvelope(t *testing.T) {
+	var a string
+	h := newMicrosoft(t, func(f *graphtest.Fake) {
+		a = f.AddMessage(f.FolderID("inbox"), graphtest.Message{Subject: "a", From: mail.Address{Email: "ann@example.com"}})
+	})
+	h.synced()
+	h.f.SetPartialDelta(true)
+	if err := h.eng.SetFlags(context.Background(), "INBOX", a, []string{`\Seen`}, true); err != nil {
+		t.Fatal(err)
+	}
+	link := h.st.FolderCursor(mAcct, "INBOX")
+	h.eng.SyncAll(context.Background())
+	h.eventually("delta applied", func() bool { return h.st.FolderCursor(mAcct, "INBOX") != link })
+	e := h.env("INBOX", a)
+	if e == nil || e.Subject != "a" || len(e.From) != 1 || e.Date.IsZero() || e.IsUnread() {
+		t.Fatalf("row = %+v", e)
+	}
+}
+
+// A row stored blank by an earlier version (no date) makes its folder
+// listed again, which fills it in.
+func TestMicrosoftEngine_blankRowRelists(t *testing.T) {
+	var a string
+	h := newMicrosoft(t, func(f *graphtest.Fake) {
+		a = f.AddMessage(f.FolderID("inbox"), graphtest.Message{Subject: "a", From: mail.Address{Email: "ann@example.com"}})
+	})
+	h.synced()
+	if err := h.st.AddMessages(mAcct, "INBOX", []*mail.Envelope{{ID: a, SortKey: time.Time{}.UnixMilli(), Flags: []string{`\Seen`}}}); err != nil {
+		t.Fatal(err)
+	}
+	h.eng.SyncAll(context.Background())
+	h.eventually("row filled in", func() bool {
+		e := h.env("INBOX", a)
+		return e != nil && e.Subject == "a" && len(e.From) == 1 && !e.Date.IsZero()
+	})
+}
+
 func TestMicrosoftEngine_moveKeepsBody(t *testing.T) {
 	var a string
 	h := newMicrosoft(t, func(f *graphtest.Fake) {

@@ -70,7 +70,9 @@ func (e *MicrosoftEngine) syncFolders(ctx context.Context, folders []syncedFolde
 		}
 		var r folderSync
 		var err error
-		if link := e.store.FolderCursor(e.cfg.Name, f.name); full || link == "" {
+		// An undated row is a blank envelope an older version stored from a
+		// partial delta item: listing the folder again fills it in.
+		if link := e.store.FolderCursor(e.cfg.Name, f.name); full || link == "" || e.store.HasUndated(e.cfg.Name, f.name) {
 			r, err = e.relist(ctx, f)
 		} else {
 			r, err = e.applyDelta(ctx, f, link)

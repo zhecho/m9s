@@ -168,6 +168,50 @@ func TestClient_deltaFollowsPagesAndMoves(t *testing.T) {
 	}
 }
 
+// Outlook answers a read-state change with the message id and isRead
+// only: Delta fetches the rest, so a caller never stores a blank envelope.
+func TestClient_deltaFillsPartialItems(t *testing.T) {
+	c, f, _ := newTest(t)
+	ctx := context.Background()
+	inbox := f.FolderID("inbox")
+	a := f.AddMessage(inbox, graphtest.Message{Subject: "hello", From: mail.Address{Name: "Ann", Email: "ann@example.com"}})
+	_, _, link, err := c.Delta(ctx, inbox, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.SetPartialDelta(true)
+	f.Update(a, func(m *graphtest.Message) { m.IsRead = true })
+	changed, removed, _, err := c.Delta(ctx, inbox, link)
+	if err != nil || len(changed) != 1 || len(removed) != 0 {
+		t.Fatalf("delta: %v %v %v", ids(changed), removed, err)
+	}
+	m := changed[0]
+	if m.ID != a || m.Subject != "hello" || len(m.From) != 1 || m.From[0].Email != "ann@example.com" ||
+		m.Received.IsZero() || m.ConversationID == "" || !m.IsRead || m.FolderID != inbox {
+		t.Fatalf("partial item not filled in: %+v", m)
+	}
+}
+
+// A partial item whose message is gone by the time it is fetched counts
+// as removed.
+func TestClient_deltaPartialItemGoneIsRemoved(t *testing.T) {
+	c, f, _ := newTest(t)
+	ctx := context.Background()
+	inbox := f.FolderID("inbox")
+	a := f.AddMessage(inbox, graphtest.Message{Subject: "hello"})
+	_, _, link, err := c.Delta(ctx, inbox, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.SetPartialDelta(true)
+	f.Update(a, func(m *graphtest.Message) { m.IsRead = true })
+	f.Queue("/v1.0/me/messages/"+a, 404, `{"error":{"code":"ErrorItemNotFound"}}`, nil)
+	changed, removed, _, err := c.Delta(ctx, inbox, link)
+	if err != nil || len(changed) != 0 || !slices.Equal(removed, []string{a}) {
+		t.Fatalf("delta: %v %v %v", ids(changed), removed, err)
+	}
+}
+
 func TestClient_messageFields(t *testing.T) {
 	c, f, _ := newTest(t)
 	inbox := f.FolderID("inbox")

@@ -33,7 +33,8 @@ type Message struct {
 	Categories        []string
 	Raw               []byte
 
-	seq int // change number of the last change
+	seq     int // change number of the last change
+	arrived int // change number when it entered its folder
 }
 
 type folder struct {
@@ -56,6 +57,7 @@ type mailbox struct {
 	nextID   int
 	nextDate time.Time
 	pageSize int
+	partial  bool // delta reports in-place changes as Graph does a read change
 	mail     string
 	upn      string
 	cats     []string
@@ -140,6 +142,7 @@ func (mb *mailbox) add(folderID string, m Message) string {
 	m.Categories, m.Raw = slices.Clone(m.Categories), slices.Clone(m.Raw)
 	mb.msgs[m.ID] = &m
 	mb.bump(&m)
+	m.arrived = m.seq
 	return m.ID
 }
 
@@ -157,6 +160,15 @@ func (f *Fake) SetPageSize(n int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.mb.pageSize = n
+}
+
+// SetPartialDelta makes later delta rounds report a message that changed
+// in place (it was in the folder before the round's link) as Outlook does
+// when its read state changes: its id and isRead, nothing else.
+func (f *Fake) SetPartialDelta(on bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.mb.partial = on
 }
 
 // FolderID returns the id of a well-known folder ("inbox", "archive", …), "" if none.
@@ -224,6 +236,7 @@ func (mb *mailbox) move(m *Message, folderID string) {
 	mb.leave(m)
 	m.FolderID = folderID
 	mb.bump(m)
+	m.arrived = m.seq
 }
 
 // Delete removes a message for good.
@@ -645,6 +658,10 @@ func (f *Fake) delta(w http.ResponseWriter, r *http.Request, folderID string) {
 	sort.Slice(changed, func(i, j int) bool { return changed[i].seq < changed[j].seq })
 	items := []any{}
 	for _, m := range changed {
+		if since > 0 && f.mb.partial && m.arrived <= since {
+			items = append(items, map[string]any{"id": m.ID, "isRead": m.IsRead})
+			continue
+		}
 		items = append(items, msgJSON(m))
 	}
 	if since > 0 {
