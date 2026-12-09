@@ -59,6 +59,8 @@ type AccountStatus struct {
 	Err         error         // set when State == StateFailed
 	Attempt     int           // StateFailed: 1 for the first failure of a streak, then 2, 3…
 	RetryIn     time.Duration // StateFailed: delay before the next automatic attempt; 0 = no auto-retry
+	GaveUp      bool          // StateFailed: MaxAttempts failed in a row; waits for Retry
+	Offline     bool          // StateFailed: the computer is offline; waits for the network or Retry
 	Recovered   bool          // StateConnected: true when this follows one or more failures
 }
 

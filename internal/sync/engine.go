@@ -42,6 +42,7 @@ type Engine struct {
 	draftStore *draft.Store
 
 	backoff func(attempt int) time.Duration
+	network *Network      // shared by every account; nil: none
 	retry   chan struct{} // buffered(1): wakes a failed engine early
 	failed  atomic.Bool   // true while waiting to retry
 	done    chan struct{} // closed when run returns
@@ -135,6 +136,10 @@ func (e *Engine) SetBackoff(fn func(attempt int) time.Duration) {
 	e.backoff = fn
 }
 
+// SetNetwork shares n with the other accounts, so they stop together while
+// the computer is offline and start again together. Call before Start.
+func (e *Engine) SetNetwork(n *Network) { e.network = n }
+
 // Retry asks a failed engine to reconnect now instead of waiting out its
 // delay. It never blocks and is a no-op while the engine is connected.
 func (e *Engine) Retry() {
@@ -213,6 +218,7 @@ func (e *Engine) emit(ctx context.Context, ev Event) bool {
 
 func (e *Engine) emitStatus(ctx context.Context, st AccountStatus) bool {
 	st.AccountName = e.cfg.Name
+	e.network.setConnected(e.cfg.Name, st.State == StateConnected)
 	return e.emit(ctx, st)
 }
 
@@ -223,12 +229,13 @@ var errConnLost = errors.New("connection lost")
 // ctx is cancelled.
 func (e *Engine) run(ctx context.Context) {
 	defer close(e.done)
-	attempt := 0 // consecutive failures so far
+	attempt := 0        // consecutive failures so far
+	recovering := false // an attempt failed before: the next connect is a recovery
 	for {
 		if !e.emitStatus(ctx, AccountStatus{State: StateConnecting}) {
 			return
 		}
-		connected, err := e.session(ctx, attempt > 0)
+		connected, err := e.session(ctx, recovering)
 		if ctx.Err() != nil {
 			return
 		}
@@ -236,45 +243,26 @@ func (e *Engine) run(ctx context.Context) {
 			attempt = 0
 		}
 		attempt++
-
-		// Bad credentials cannot fix themselves and repeated logins can lock
-		// a mailbox, so those wait for an explicit Retry.
-		retryIn := e.backoff(attempt)
-		if errors.Is(err, imapadapter.ErrAuth) || errors.Is(err, ErrNoPassword) {
-			retryIn = 0
-		}
+		recovering = true
 
 		select { // discard a Retry left over from an earlier wait
 		case <-e.retry:
 		default:
 		}
 		e.failed.Store(true)
-		if !e.emitStatus(ctx, AccountStatus{State: StateFailed, Err: err, Attempt: attempt, RetryIn: retryIn}) {
+		// Bad credentials cannot fix themselves and repeated logins can lock
+		// a mailbox, so those wait for an explicit Retry.
+		f := failure{err: err, attempt: attempt, retryIn: e.backoff(attempt),
+			ownerOnly: errors.Is(err, imapadapter.ErrAuth) || errors.Is(err, ErrNoPassword)}
+		fresh, ok := waitAfterFailure(ctx, e.network, e.cfg.Name, f, e.retry,
+			func(st AccountStatus) bool { return e.emitStatus(ctx, st) })
+		if !ok {
 			return
 		}
-		if !e.waitRetry(ctx, retryIn) {
-			return
+		if fresh {
+			attempt = 0
 		}
 		e.failed.Store(false)
-	}
-}
-
-// waitRetry blocks until the delay elapses (never, when delay is 0), Retry is
-// called, or ctx is cancelled. It reports false on cancellation.
-func (e *Engine) waitRetry(ctx context.Context, delay time.Duration) bool {
-	var elapsed <-chan time.Time
-	if delay > 0 {
-		timer := time.NewTimer(delay)
-		defer timer.Stop()
-		elapsed = timer.C
-	}
-	select {
-	case <-ctx.Done():
-		return false
-	case <-e.retry:
-		return true
-	case <-elapsed:
-		return true
 	}
 }
 

@@ -161,6 +161,20 @@ func (a *Account) IsGmail() bool { return a.ProviderName() == ProviderGmail }
 // IsMicrosoft reports whether the account uses Microsoft Graph.
 func (a *Account) IsMicrosoft() bool { return a.ProviderName() == ProviderMicrosoft }
 
+// SelfAddress is the account's own address: gmail.user on Gmail and
+// microsoft.user on Microsoft (neither has an smtp block), else smtp.user.
+func (a *Account) SelfAddress() string {
+	switch {
+	case a == nil:
+		return ""
+	case a.IsGmail():
+		return a.Gmail.User
+	case a.IsMicrosoft():
+		return a.Microsoft.User
+	}
+	return a.SMTP.User
+}
+
 type UIConfig struct {
 	Theme        string            `yaml:"theme"`
 	Colors       map[string]string `yaml:"colors"` // per-role overrides on top of Theme

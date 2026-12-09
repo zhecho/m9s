@@ -32,7 +32,7 @@ func (ra *RootApp) debugState() string {
 	front, _ := ra.uiApp.Pages.GetFrontPage()
 	line("front page", "%s", front)
 	var dialogs []string
-	for _, p := range []string{"send-modal", "delete-modal", "label-picker", pageMovePicker, pageParentPicker, pageAttachPicker, pageAttachDir} {
+	for _, p := range []string{"send-modal", "delete-modal", "label-picker", pageMovePicker, pageParentPicker, pageAttachPicker, pageAttachDir, pageToPicker} {
 		if ra.uiApp.Pages.HasPage(p) {
 			dialogs = append(dialogs, p)
 		}

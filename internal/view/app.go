@@ -703,7 +703,7 @@ func (ra *RootApp) closeHelp() {
 // overlayOpen reports whether a dialog or picker is over the page: it takes
 // every key while it is.
 func (ra *RootApp) overlayOpen() bool {
-	for _, p := range []string{"send-modal", "delete-modal", "label-picker", pageAttachPicker, pageAttachDir, pageMovePicker, pageParentPicker, pageRulePicker} {
+	for _, p := range []string{"send-modal", "delete-modal", "label-picker", pageAttachPicker, pageAttachDir, pageMovePicker, pageParentPicker, pageRulePicker, pageToPicker} {
 		if ra.uiApp.Pages.HasPage(p) {
 			return true
 		}
@@ -917,7 +917,7 @@ func (ra *RootApp) wireKeys() {
 			ra.attachKey(action)
 			return nil
 		case ui.ActionCompose:
-			ra.launchEditor(smtpadapter.Draft{From: ra.selfAddress()})
+			ra.startCompose()
 			return nil
 		case ui.ActionNewFolder:
 			if ra.uiApp.GetFocus() != tview.Primitive(ra.folders) {
@@ -962,12 +962,14 @@ func (ra *RootApp) wireKeys() {
 }
 
 // syncAll handles the sync key: on a healthy account it refreshes all folder
-// counts; on a failed one it retries the connection now.
+// counts; on a failed one it retries the connection now. Either way the
+// address list of the To: prompt is made again from the local mail.
 func (ra *RootApp) syncAll() {
 	acct := ra.manager.Active()
 	if acct == nil {
 		return
 	}
+	go ra.rebuildContacts()
 	eng, hasEngine := ra.engines[acct.Name]
 	if st, known := ra.status[acct.Name]; known && st.State == msync.StateFailed {
 		if hasEngine {
@@ -2445,6 +2447,13 @@ func (ra *RootApp) handleStatus(st msync.AccountStatus) {
 	if ra.status == nil {
 		ra.status = make(map[string]msync.AccountStatus)
 	}
+	prev := ra.status[st.AccountName]
+	alreadyOffline := false // another account said so: the bottom row has
+	for name, s := range ra.status {
+		if name != st.AccountName && s.State == msync.StateFailed && s.Offline {
+			alreadyOffline = true
+		}
+	}
 	ra.status[st.AccountName] = st
 	if t := ra.reconnecting[st.AccountName]; t != nil && st.State != msync.StateConnecting {
 		t.Done() // the reconnect asked for is over, either way
@@ -2461,11 +2470,20 @@ func (ra *RootApp) handleStatus(st msync.AccountStatus) {
 			ui.AppLog.Info("[%s] connected", st.AccountName)
 		}
 	case msync.StateFailed:
-		if st.Attempt <= 1 {
+		wasOffline := prev.State == msync.StateFailed && prev.Offline
+		switch {
+		case st.Offline:
+			if !wasOffline && !alreadyOffline {
+				ra.uiApp.StatusBar.Error("offline: every account stopped trying; they retry when the network is back (S: now)")
+			}
+		case st.GaveUp:
+			ra.uiApp.StatusBar.Error(fmt.Sprintf("%s: stopped after %d tries (S retries): %v",
+				st.AccountName, msync.MaxAttempts, st.Err))
+		case st.Attempt <= 1:
 			ra.uiApp.StatusBar.Error(fmt.Sprintf("%s: %v", st.AccountName, st.Err)) // also logs
 		}
 		ui.AppLog.Error("[%s] connection failed (attempt %d, %s): %v",
-			st.AccountName, st.Attempt, retryInText(st.RetryIn), st.Err)
+			st.AccountName, st.Attempt, retryInText(st), st.Err)
 	}
 	if ra.isActiveAccount(st.AccountName) {
 		ra.refreshHeader()
@@ -2508,6 +2526,12 @@ func (ra *RootApp) handleFolders(e msync.FoldersUpdated) {
 // of the last run, and the active one its INBOX. Call before the UI runs.
 func (ra *RootApp) SetStore(st *store.Store) {
 	ra.store = st
+	st.SetSelfAddresses(ra.selfAddresses())
+	go func() {
+		if err := st.FillContacts(); err != nil {
+			ui.AppLog.Warn("address list: %v", err)
+		}
+	}()
 	ra.startRules(st)
 	for _, acct := range ra.manager.All() {
 		if ra.folders.Folders(acct.Name) != nil {

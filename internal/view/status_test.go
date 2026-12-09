@@ -64,6 +64,10 @@ func TestStatusLine(t *testing.T) {
 			"✗ connection refused · retry in 1s", "flash_err"},
 		{"failed no retry", msync.AccountStatus{State: msync.StateFailed, Err: fmt.Errorf("%w: x", imapadapter.ErrAuth)}, true,
 			"✗ auth failed", "flash_err"},
+		{"gave up", msync.AccountStatus{State: msync.StateFailed, Err: refused, GaveUp: true}, true,
+			"✗ connection refused · stopped, S retries", "flash_err"},
+		{"offline", msync.AccountStatus{State: msync.StateFailed, Err: refused, Offline: true}, true,
+			"✗ offline · waiting for network", "flash_err"},
 	}
 	for _, tt := range tests {
 		text, role := statusLine(tt.st, tt.known)

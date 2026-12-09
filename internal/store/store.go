@@ -32,7 +32,7 @@ const ListSize = 50
 // schemaVersion is bumped whenever the tables change. A version-2 to -5
 // index is migrated in place (migrate.go); any other older index is
 // emptied and filled again from the server.
-const schemaVersion = 7
+const schemaVersion = 8
 
 const schema = `
 CREATE TABLE IF NOT EXISTS folder_state (
@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS account_state (
 	account TEXT PRIMARY KEY,
 	cursor      TEXT    NOT NULL DEFAULT '', -- Gmail: the historyId synced up to
 	token_saved INTEGER NOT NULL DEFAULT 0   -- Microsoft: unix seconds of the last token save; 0: never
-);`
+);` + contactsSchema
 
 // messagesColumns is the messages table body, shared with the migration.
 const messagesColumns = `
@@ -89,6 +89,10 @@ type Store struct {
 	dir    string // root of the .eml files; "": message content is not kept
 
 	onAdded atomic.Pointer[func(account, folder string)] // SetOnAdded
+
+	self          atomic.Pointer[map[string]bool] // SetSelfAddresses: lower-case own addresses
+	contacts      atomic.Pointer[[]Contact]       // the address list as in the contacts table
+	contactsDirty bool                            // the table changed since it was read (guarded by mu)
 }
 
 // DefaultDir is ~/.local/share/m9s/mail, or under $XDG_DATA_HOME when set.
@@ -120,7 +124,12 @@ func Open(dir string) (*Store, error) {
 			return nil, err
 		}
 	}
-	return &Store{db: db, dir: dir}, nil
+	s := &Store{db: db, dir: dir, contactsDirty: true}
+	if err := s.loadContactsLocked(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return s, nil
 }
 
 // NewMemory returns a store that lasts until the process exits and keeps
@@ -134,7 +143,9 @@ func NewMemory() *Store {
 	if err != nil {
 		return nil // a nil store is valid: nothing is remembered
 	}
-	return &Store{db: db}
+	s := &Store{db: db, contactsDirty: true}
+	_ = s.loadContactsLocked() // empty: nothing is lost if it fails
+	return s
 }
 
 func openIndex(path string) (*sql.DB, error) {
@@ -177,10 +188,13 @@ func initSchema(db *sql.DB) error {
 		version = 6
 	}
 	if version == 6 {
-		version = schemaVersion // v7 only adds the rules tables, which schema creates
+		version = 7 // v7 only adds the rules tables, which schema creates
+	}
+	if version == 7 {
+		version = schemaVersion // v8 only adds the contacts table, which schema creates
 	}
 	if version != 0 && version != schemaVersion {
-		for _, table := range []string{"messages", "messages_v3", "envelopes", "folder_state", "folders", "account_state", "rules_state", "rules_seen"} {
+		for _, table := range []string{"messages", "messages_v3", "envelopes", "folder_state", "folders", "account_state", "rules_state", "rules_seen", "contacts"} {
 			if _, err := db.Exec("DROP TABLE IF EXISTS " + table); err != nil {
 				return err
 			}
@@ -427,7 +441,7 @@ func (s *Store) putEnvelopes(account, folder string, list []*mail.Envelope) erro
 		return wrap(err)
 	}
 	s.removeFiles(account, folder, gone)
-	return nil
+	return s.loadContactsLocked()
 }
 
 // upsert adds or updates messages; an update keeps has_body. A new row
@@ -458,10 +472,21 @@ func (s *Store) upsert(tx *sql.Tx, account, folder string, list []*mail.Envelope
 		if s.hasSharedBody(account, id) {
 			hasBody = 1
 		}
-		if _, err := tx.Exec(`INSERT INTO messages (account, folder, id, sort_key, thread_id, flags, data, has_body, match_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT (account, folder, id) DO UPDATE SET sort_key = excluded.sort_key, thread_id = excluded.thread_id,
-				flags = excluded.flags, data = excluded.data, match_text = excluded.match_text`,
-			account, folder, id, sortKey, thread, string(flagsJSON), string(data), hasBody, matchText(env)); err != nil {
+		// A new row lists its addresses; an update of a known one does not.
+		res, err := tx.Exec(`INSERT OR IGNORE INTO messages (account, folder, id, sort_key, thread_id, flags, data, has_body, match_text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			account, folder, id, sortKey, thread, string(flagsJSON), string(data), hasBody, matchText(env))
+		if err != nil {
+			return wrap(err)
+		}
+		if n, _ := res.RowsAffected(); n == 1 {
+			if err := s.addContacts(tx, env); err != nil {
+				return err
+			}
+			continue
+		}
+		if _, err := tx.Exec(`UPDATE messages SET sort_key = ?, thread_id = ?, flags = ?, data = ?, match_text = ?
+			WHERE account = ? AND folder = ? AND id = ?`,
+			sortKey, thread, string(flagsJSON), string(data), matchText(env), account, folder, id); err != nil {
 			return wrap(err)
 		}
 	}
@@ -1120,7 +1145,10 @@ func (s *Store) addMessages(account, folder string, list []*mail.Envelope) error
 	if err := markOld(tx, account, folder, list); err != nil {
 		return err
 	}
-	return wrap(tx.Commit())
+	if err := tx.Commit(); err != nil {
+		return wrap(err)
+	}
+	return s.loadContactsLocked()
 }
 
 // RemoveMessages drops messages that are gone from a folder, with their

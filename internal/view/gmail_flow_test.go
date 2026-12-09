@@ -106,7 +106,7 @@ func TestGmailFlow_editDraftsRowEditsTheLocalDraft(t *testing.T) {
 	})
 
 	h.onUI(func() { h.ra.uiApp.SetFocus(h.ra.maillist) })
-	h.key('c')
+	h.compose("")
 	h.eventually("send prompt after composing", func() bool { return h.ra.uiApp.Pages.HasPage("send-modal") })
 	h.onUI(func() { h.ra.testModalDone(1, "Server Draft") })
 	h.eventually("draft uploaded to Gmail", func() bool {
@@ -189,7 +189,7 @@ func TestGmailFlow_selfAddressIsTheGmailUser(t *testing.T) {
 	})
 
 	h.onUI(func() { h.ra.uiApp.SetFocus(h.ra.maillist) })
-	h.key('c')
+	h.compose("")
 	h.eventually("send prompt after composing", func() bool { return h.ra.uiApp.Pages.HasPage("send-modal") })
 	compose, err := smtpadapter.ParseDraft([]byte(h.editorInput(0)))
 	if err != nil {
@@ -232,7 +232,7 @@ func TestGmailFlow_sendingASyncedDraftDeletesItsGmailDraft(t *testing.T) {
 		return h.ra.currentFolder != nil && h.ra.currentFolder.Name == "INBOX"
 	})
 	h.onUI(func() { h.ra.uiApp.SetFocus(h.ra.maillist) })
-	h.key('c')
+	h.compose("")
 	h.eventually("send prompt", func() bool { return h.ra.uiApp.Pages.HasPage("send-modal") })
 	h.onUI(func() { h.ra.testModalDone(1, "Server Draft") })
 	h.eventually("draft uploaded to Gmail", func() bool {

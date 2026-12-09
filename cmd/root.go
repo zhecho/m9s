@@ -155,9 +155,23 @@ func run(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("no account could be started: %s", strings.Join(buildWarns, "; "))
 	}
 	cfg.Accounts = built
+	// Before any sync stores mail: mail from these is mail you sent, whose
+	// recipients go in the To: address list.
+	selves := make([]string, 0, len(built))
+	for i := range built {
+		selves = append(selves, built[i].SelfAddress())
+	}
+	mailStore.SetSelfAddresses(selves)
+	// Shared by every account: while the computer is offline they all stop
+	// trying, and they all start again when the network comes back.
+	network := msync.NewNetwork()
+	network.Watch(cmd.Context())
 	for i := range cfg.Accounts {
 		acctCfg := &cfg.Accounts[i]
 		accounts = append(accounts, &mail.Account{Name: acctCfg.Name, Config: acctCfg})
+		if n, ok := engines[acctCfg.Name].(interface{ SetNetwork(*msync.Network) }); ok {
+			n.SetNetwork(network)
+		}
 		engines[acctCfg.Name].Start(cmd.Context())
 	}
 	manager := mail.NewManager(accounts)

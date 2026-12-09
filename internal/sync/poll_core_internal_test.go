@@ -87,6 +87,11 @@ type coreHarness struct {
 
 func newCoreHarness(t *testing.T, connectErr error) *coreHarness {
 	t.Helper()
+	return newCoreHarnessBackoff(t, connectErr, time.Hour)
+}
+
+func newCoreHarnessBackoff(t *testing.T, connectErr error, backoff time.Duration) *coreHarness {
+	t.Helper()
 	st, err := store.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +104,7 @@ func newCoreHarness(t *testing.T, connectErr error) *coreHarness {
 	h := &coreHarness{t: t, api: &stubAPI{st: st, acct: "acct", connectErr: connectErr}}
 	h.core = newPollCore(cfg, events, st, draft.NewStore(t.TempDir()))
 	h.core.api = h.api
-	h.core.SetBackoff(func(int) time.Duration { return time.Hour })
+	h.core.SetBackoff(func(int) time.Duration { return backoff })
 	ctx, cancel := context.WithCancel(context.Background())
 	drained := make(chan struct{})
 	go func() {
@@ -209,5 +214,21 @@ func TestPollCore_signInAgainWaitsForTheOwner(t *testing.T) {
 	}
 	if !errors.Is(failed.Err, errStubSignIn) || !strings.HasSuffix(failed.Err.Error(), "m9s login acct, then restart m9s") {
 		t.Fatalf("err = %v", failed.Err)
+	}
+}
+
+func TestPollCore_stopsAfterMaxAttempts(t *testing.T) {
+	h := newCoreHarnessBackoff(t, errors.New("500 internal error"), time.Millisecond)
+	var last AccountStatus
+	h.eventually("the account to give up", func() bool {
+		for _, ev := range h.events() {
+			if st, ok := ev.(AccountStatus); ok && st.State == StateFailed {
+				last = st
+			}
+		}
+		return last.GaveUp
+	})
+	if last.Attempt != MaxAttempts || last.RetryIn != 0 || last.Offline {
+		t.Errorf("last failure = %+v, want attempt %d, RetryIn 0, not Offline", last, MaxAttempts)
 	}
 }

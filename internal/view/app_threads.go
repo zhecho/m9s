@@ -19,19 +19,12 @@ const offlineConversation = "offline — conversation may be incomplete"
 // the From of what it writes.
 func (ra *RootApp) selfAddress() string { return selfAddressOf(ra.manager.Active()) }
 
-// selfAddressOf is acct's own address: gmail.user on Gmail and
-// microsoft.user on Microsoft (neither has an smtp block), else smtp.user.
+// selfAddressOf is acct's own address (config.Account.SelfAddress).
 func selfAddressOf(acct *mail.Account) string {
-	if acct == nil || acct.Config == nil {
+	if acct == nil {
 		return ""
 	}
-	if acct.Config.IsGmail() {
-		return acct.Config.Gmail.User
-	}
-	if acct.Config.IsMicrosoft() {
-		return acct.Config.Microsoft.User
-	}
-	return acct.Config.SMTP.User
+	return acct.Config.SelfAddress()
 }
 
 // defaultConvRest is how long the cursor rests on a conversation before

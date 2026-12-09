@@ -112,20 +112,12 @@ func (s *sender) Send(password string, d Draft) ([]byte, error) {
 	if err := c.Mail(fromAddr); err != nil {
 		return nil, fmt.Errorf("MAIL FROM: %w", err)
 	}
-	for _, to := range d.To {
-		if err := c.Rcpt(to); err != nil {
-			return nil, fmt.Errorf("RCPT TO %s: %w", to, err)
-		}
-	}
-	for _, cc := range d.CC {
-		if err := c.Rcpt(cc); err != nil {
-			return nil, fmt.Errorf("RCPT TO %s: %w", cc, err)
-		}
-	}
-
-	for _, bcc := range d.BCC {
-		if err := c.Rcpt(bcc); err != nil {
-			return nil, fmt.Errorf("RCPT TO %s: %w", bcc, err)
+	// RCPT TO requires a bare address too: "Name <a@b>" is refused (501).
+	for _, list := range [][]string{d.To, d.CC, d.BCC} {
+		for _, rcpt := range list {
+			if err := c.Rcpt(rcptAddress(rcpt)); err != nil {
+				return nil, fmt.Errorf("RCPT TO %s: %w", rcpt, err)
+			}
 		}
 	}
 
@@ -284,6 +276,16 @@ func encodeText(s string) string {
 		return s
 	}
 	return mime.QEncoding.Encode("utf-8", s)
+}
+
+// rcptAddress is the bare address of a To, Cc or Bcc entry ("Name <a@b>"
+// gives a@b). An entry that does not parse is sent as it is, trimmed, so the
+// server's answer says what is wrong with it.
+func rcptAddress(entry string) string {
+	if parsed, err := mail.ParseAddress(entry); err == nil {
+		return parsed.Address
+	}
+	return strings.TrimSpace(entry)
 }
 
 // encodeAddressList encodes display names of addresses that need it.

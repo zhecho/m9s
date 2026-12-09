@@ -64,6 +64,7 @@ with `[` / `]`.
   - [Mail list order](#mail-list-order)
   - [Reading a message in the browser](#reading-a-message-in-the-browser)
   - [Attachments](#attachments)
+  - [New message: the To: question](#new-message-the-to-question)
   - [Custom keybindings](#custom-keybindings)
 - [Mail rules](#mail-rules)
 - [CLI Commands](#cli-commands)
@@ -186,21 +187,41 @@ RSRV:     Dovecot / -         <S>   Sync                      <o> Open
 | `… connecting` | connecting, or retrying |
 | `● connected` | folder list received |
 | `✗ <reason> · retry in 8s` | the connection failed or was lost; m9s retries by itself |
+| `✗ <reason> · stopped, S retries` | 10 tries in a row failed; this account waits for `S` |
+| `✗ offline · waiting for network` | the computer is offline; every account waits for the network to come back, or `S` |
 | `✗ auth failed` / `✗ no password` | credentials were rejected or missing; not retried automatically |
 | `✗ sign in again` | Gmail or Microsoft no longer accepts the saved sign-in; run `m9s login <account>` in another terminal, then press `S` |
 
 m9s reconnects automatically: after a failure it retries after 2 s, doubling
-up to 60 s, until the server is reachable again — also when a working
-connection drops (network change, laptop sleep). Your open folder, cursor and
-filter are kept. Press `S` to retry immediately. Wrong credentials are not
-retried automatically, because repeated bad logins can lock a mailbox.
+up to 60 s — also when a working connection drops (network change, laptop
+sleep). Your open folder, cursor and filter are kept. Press `S` to retry
+immediately. When the computer wakes from sleep or its network addresses
+change, every account that is retrying tries at once, with 10 fresh tries;
+when one account connects, the others that are retrying try at once too.
+
+After 10 failed tries in a row (about 5 minutes) an account stops trying.
+If the computer is offline then — the lid was closed, there is no Wi-Fi, the
+server's name cannot be looked up or there is no route to it, and no other
+account is connected — **every** account stops trying, also those still
+counting their tries. They all try again by themselves when the network
+comes back: the computer wakes from sleep, its network addresses change, or
+any account connects (`S` on one is enough). m9s finds this out from the
+computer itself every 5 s and sends nothing over the network for it. An
+account that stopped for another reason (the server is down, a TLS error)
+waits for `S`, not for a wake or a network change; the others carry on. If
+the computer later goes offline, it stops with the others and comes back
+with them. Each time it starts again, an account has 10 more tries.
+
+Wrong credentials are not retried automatically, because repeated bad
+logins can lock a mailbox.
 Passwords are looked up once, when m9s starts (see
 [Passwords at startup](#passwords-at-startup)), so after fixing one — in
 KeePassXC, the config, the Keychain or wherever it lives — **restart m9s**;
 `S` only tries again with the password it already has.
 
-The first failure and the recovery are reported on the bottom row; every
-attempt is written to the log (`l`).
+The first failure, the stop after 10 tries, going offline (once, for all
+accounts) and the recovery are reported on the bottom row; every attempt is
+written to the log (`l`).
 
 ### The log, and one m9s at a time
 
@@ -960,7 +981,7 @@ These work from every pane:
 | `\` | Search the server (see [`\` server search](#-server-search)) |
 | `enter` | Open the folder under the cursor; on a message or Gmail conversation, open it full screen in the reader (`q` or `esc` closes it) |
 | `L` | Labels (Gmail) or categories (Outlook) of the selected message: pick them in a list |
-| `c` | Compose new message |
+| `c` | Compose a new message: asks for To: first, completing from the addresses of your mail (see [New message: the To: question](#new-message-the-to-question)) |
 | `r` / `R` | Reply / reply-all to the selected message; in the Folders pane `r` applies the [mail rules](#mail-rules) to the folder |
 | `f` | Forward the selected message (its text; see below) |
 | `d` | Delete the selected message (moves it to Deleted Items; in Deleted Items, see below) |
@@ -976,7 +997,7 @@ These work from every pane:
 | `e` | Edit a draft (a Local Drafts entry, or a message in the Drafts folder) |
 | `s` | Save the selected message's attachments (see below) |
 | `o` | Open one of the selected message's attachments in its default app |
-| `S` | Sync folder counts, or reconnect now if the account is disconnected |
+| `S` | Sync folder counts, or reconnect now if the account is disconnected; also makes the To: address list again |
 | `l` | Toggle log view: `j`/`k` and `g`/`G` scroll; `/` opens the filter row on top of the log and shows only the lines with what you type (time, level and message; a capital letter matches case), `enter` keeps the filter, `esc` drops it; `q`, `esc` or `l` closes the log (`esc` clears a filter first) |
 | `?` | Help: every shortcut, grouped by where it works, then this README (same as `:help`). A contents pane on the left lists the sections: `j`/`k` or a click jumps the text there, `tab` moves between the contents and the text; in the text `j`/`k` scroll, `/` searches it as you type (`n`/`N` next/previous match, `esc` clears; a capital letter matches case), `←`/`→` scroll code and tables wider than the window |
 | `q` | Quit / back |
@@ -1360,6 +1381,43 @@ downloaded; pictures that an HTML mail only shows inside itself don't count.
   in the reader, those of the message you are on.
 - Names come from the sender, so m9s keeps only the file name itself: no
   folders, no hidden or invisible characters, no leading dot.
+
+### New message: the To: question
+
+`c` first asks for the recipients in a box near the top of the screen,
+in the main view and in the reader. Under it, up to 8 known addresses
+match what you type after the last comma:
+
+- `↓` / `↑` (or `ctrl-n` / `ctrl-p`) highlight a match; nothing is
+  highlighted until you move, and `↑` past the first row goes back to what
+  you typed;
+- `tab` puts the highlighted match (or the first) in place of what you
+  typed and adds `, ` for another recipient;
+- `enter` takes the highlighted match if there is one, otherwise exactly
+  what you typed (an address that is not in the list), and opens the
+  editor with To: filled in. Nothing typed opens it with an empty To:, as
+  before;
+- `esc` cancels: no editor, no draft.
+
+Matches are addresses whose email or name (or a word of the name) starts
+with the text, then those that only contain it; within each, the most
+recently seen first. With nothing typed, the most recent addresses are
+shown. An address already entered before the last comma is not offered
+again. A name with a comma is quoted (`"Doe, Carl" <carl@z.io>`), so it
+stays one recipient.
+
+The list is one for all accounts, and each address is in it once,
+whatever its capitals (`Bob@X.io` and `bob@x.io` are one entry, with the
+newest name seen). It holds the senders of the mail you received and the
+To and Cc of the mail you sent — mail whose From is one of your accounts'
+own addresses (`gmail.user`, `microsoft.user`, else `smtp.user`); your own
+addresses are left out. It is kept in the local copy (`index.db`, table
+`contacts`) and read into memory, so typing never waits for the disk or a
+server. It only knows mail m9s has copied locally.
+
+The list is made again from all the local mail when you press `S`, and is
+filled the first time m9s starts with it. After that it only grows: every
+new message a sync stores adds its addresses.
 
 ### Custom keybindings
 

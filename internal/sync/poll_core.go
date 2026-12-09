@@ -68,6 +68,7 @@ type pollCore struct {
 	status  map[string]mail.MailboxStatus // last-known counts per folder name
 
 	backoff func(attempt int) time.Duration
+	network *Network                        // shared by every account; nil: none
 	reauth  func(ctx context.Context) error // reads the sign-in again; nil: only a restart does
 	retry   chan struct{}                   // buffered(1): wakes a failed engine early
 	failed  atomic.Bool
@@ -102,6 +103,10 @@ func newPollCore(cfg *config.Account, events chan<- Event, st *store.Store, ds *
 
 // SetBackoff overrides the retry delay schedule. Call before Start.
 func (c *pollCore) SetBackoff(fn func(attempt int) time.Duration) { c.backoff = fn }
+
+// SetNetwork shares n with the other accounts, so they stop together while
+// the computer is offline and start again together. Call before Start.
+func (c *pollCore) SetNetwork(n *Network) { c.network = n }
 
 // SetReauth gives the engine a way to read the account's sign-in again
 // (the client secret and refresh token, wherever they are kept) and hand it
@@ -156,6 +161,7 @@ func (c *pollCore) emit(ctx context.Context, ev Event) bool {
 
 func (c *pollCore) emitStatus(ctx context.Context, st AccountStatus) bool {
 	st.AccountName = c.cfg.Name
+	c.network.setConnected(c.cfg.Name, st.State == StateConnected)
 	return c.emit(ctx, st)
 }
 
@@ -164,7 +170,8 @@ func (c *pollCore) emitStatus(ctx context.Context, st AccountStatus) bool {
 func (c *pollCore) run(ctx context.Context) {
 	defer close(c.done)
 	attempt := 0
-	reread := false // the sign-in was refused: read it again before connecting
+	recovering := false // an attempt failed before: the next connect is a recovery
+	reread := false     // the sign-in was refused: read it again before connecting
 	for {
 		if !c.emitStatus(ctx, AccountStatus{State: StateConnecting}) {
 			return
@@ -178,7 +185,7 @@ func (c *pollCore) run(ctx context.Context) {
 		if reauthErr != nil {
 			err = fmt.Errorf("reading the sign-in again: %w", reauthErr)
 		} else {
-			connected, err = c.session(ctx, attempt > 0)
+			connected, err = c.session(ctx, recovering)
 		}
 		if ctx.Err() != nil {
 			return
@@ -187,16 +194,13 @@ func (c *pollCore) run(ctx context.Context) {
 			attempt = 0
 		}
 		attempt++
+		recovering = true
 
 		// A revoked sign-in cannot fix itself, and neither can a sign-in that
 		// could not be read: wait for the owner, who signs in again (or
 		// unlocks KeePassXC) and retries, or restarts.
-		retryIn := c.backoff(attempt)
 		sentinel, refused := c.api.signInAgain(err)
 		reread = reauthErr != nil || refused
-		if reread {
-			retryIn = 0
-		}
 		if refused {
 			err = fmt.Errorf("%w: %s", sentinel, c.signInHint())
 		}
@@ -205,32 +209,16 @@ func (c *pollCore) run(ctx context.Context) {
 		default:
 		}
 		c.failed.Store(true)
-		if !c.emitStatus(ctx, AccountStatus{State: StateFailed, Err: err, Attempt: attempt, RetryIn: retryIn}) {
+		f := failure{err: err, attempt: attempt, retryIn: c.backoff(attempt), ownerOnly: reread}
+		fresh, ok := waitAfterFailure(ctx, c.network, c.cfg.Name, f, c.retry,
+			func(st AccountStatus) bool { return c.emitStatus(ctx, st) })
+		if !ok {
 			return
 		}
-		if !c.waitRetry(ctx, retryIn) {
-			return
+		if fresh {
+			attempt = 0
 		}
 		c.failed.Store(false)
-	}
-}
-
-// waitRetry blocks until delay elapses (never, when 0), Retry is called,
-// or ctx ends; it reports false on cancellation.
-func (c *pollCore) waitRetry(ctx context.Context, delay time.Duration) bool {
-	var elapsed <-chan time.Time
-	if delay > 0 {
-		timer := time.NewTimer(delay)
-		defer timer.Stop()
-		elapsed = timer.C
-	}
-	select {
-	case <-ctx.Done():
-		return false
-	case <-c.retry:
-		return true
-	case <-elapsed:
-		return true
 	}
 }
 

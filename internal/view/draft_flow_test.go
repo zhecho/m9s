@@ -196,6 +196,20 @@ func (h *flowHarness) eventually(what string, cond func() bool) {
 
 func (h *flowHarness) key(r rune) { h.screen.InjectKey(tcell.KeyRune, r, tcell.ModNone) }
 
+// press sends a key that is not a letter: Enter, Esc, Tab, arrows.
+func (h *flowHarness) press(k tcell.Key) { h.screen.InjectKey(k, 0, tcell.ModNone) }
+
+// compose presses c, types to at the To: question and presses Enter.
+func (h *flowHarness) compose(to string) {
+	h.t.Helper()
+	h.key('c')
+	h.eventually("To: question", func() bool { return h.ra.uiApp.Pages.HasPage(pageToPicker) })
+	for _, r := range to {
+		h.key(r)
+	}
+	h.press(tcell.KeyEnter)
+}
+
 // serverSubjects lists the subjects and bodies in a server folder.
 func (h *flowHarness) serverFolder(folder string) []*mail.Message {
 	h.t.Helper()
@@ -267,7 +281,7 @@ func TestDraftFlow(t *testing.T) {
 
 	// 1. Compose a new draft and keep it.
 	h.onUI(func() { h.ra.uiApp.SetFocus(h.ra.maillist) })
-	h.key('c')
+	h.compose("")
 	h.eventually("send / keep prompt after composing", func() bool { return h.ra.uiApp.Pages.HasPage("send-modal") })
 	h.onUI(func() { h.ra.testModalDone(1, "Server Draft") })
 
@@ -354,7 +368,7 @@ func TestDraftFlow_localDraftStaysOnThisMachine(t *testing.T) {
 	})
 
 	h.onUI(func() { h.ra.uiApp.SetFocus(h.ra.maillist) })
-	h.key('c')
+	h.compose("")
 	h.eventually("send prompt", func() bool { return h.ra.uiApp.Pages.HasPage("send-modal") })
 	h.onUI(func() { h.ra.testModalDone(2, "Local Draft") })
 
@@ -393,7 +407,7 @@ func TestDraftFlow_keepingADraftSyncs(t *testing.T) {
 	})
 
 	h.onUI(func() { h.ra.uiApp.SetFocus(h.ra.maillist) })
-	h.key('c')
+	h.compose("")
 	h.eventually("send prompt", func() bool { return h.ra.uiApp.Pages.HasPage("send-modal") })
 	h.onUI(func() { h.ra.testModalDone(1, "Server Draft") })
 
@@ -405,7 +419,7 @@ func TestDraftFlow_keepingADraftSyncs(t *testing.T) {
 		return strings.Contains(h.ra.uiApp.StatusBar.FlashText(), "synced")
 	})
 
-	h.key('c')
+	h.compose("")
 	h.eventually("send prompt again", func() bool { return h.ra.uiApp.Pages.HasPage("send-modal") })
 	h.onUI(func() {
 		h.ra.uiApp.StatusBar.Info("") // forget the previous message
@@ -432,7 +446,7 @@ func TestDraftFlow_openServerDraftsListUpdates(t *testing.T) {
 		h.ra.openFolderByName("Drafts")
 		h.ra.uiApp.SetFocus(h.ra.maillist)
 	})
-	h.key('c')
+	h.compose("")
 	h.eventually("send prompt", func() bool { return h.ra.uiApp.Pages.HasPage("send-modal") })
 	h.onUI(func() { h.ra.testModalDone(1, "Server Draft") })
 
@@ -453,7 +467,7 @@ func TestDraftFlow_bulgarianSubjectEditedToServerDraft(t *testing.T) {
 		return h.ra.currentFolder != nil && h.ra.currentFolder.Name == "INBOX"
 	})
 	h.onUI(func() { h.ra.uiApp.SetFocus(h.ra.maillist) })
-	h.key('c')
+	h.compose("")
 	h.eventually("send prompt", func() bool { return h.ra.uiApp.Pages.HasPage("send-modal") })
 	h.onUI(func() { h.ra.testModalDone(2, "Local Draft") })
 	h.eventually("a local draft", func() bool { return len(h.localDrafts()) == 1 })
@@ -522,7 +536,7 @@ func TestDraftFlow_sentDraftLeavesTheTree(t *testing.T) {
 		return h.ra.currentFolder != nil && h.ra.currentFolder.Name == "INBOX"
 	})
 	h.onUI(func() { h.ra.uiApp.SetFocus(h.ra.maillist) })
-	h.key('c')
+	h.compose("")
 	h.eventually("send prompt", func() bool { return h.ra.uiApp.Pages.HasPage("send-modal") })
 	h.onUI(func() { h.ra.testModalDone(0, "Send") })
 
@@ -548,7 +562,7 @@ func TestSendFlow_copyKeptInSentItems(t *testing.T) {
 		return h.ra.currentFolder != nil && h.ra.currentFolder.Name == "INBOX"
 	})
 	h.onUI(func() { h.ra.uiApp.SetFocus(h.ra.maillist) })
-	h.key('c')
+	h.compose("")
 	h.eventually("send prompt", func() bool { return h.ra.uiApp.Pages.HasPage("send-modal") })
 	h.onUI(func() { h.ra.testModalDone(0, "Send") })
 
@@ -760,7 +774,7 @@ func TestDraftFlow_unchangedExistingDraftStillAsks(t *testing.T) {
 	h := newFlowHarness(t)
 	h.eventually("connected", func() bool { return h.ra.currentFolder != nil })
 	h.onUI(func() { h.ra.uiApp.SetFocus(h.ra.maillist) })
-	h.key('c')
+	h.compose("")
 	h.eventually("question after composing", func() bool { return h.ra.uiApp.Pages.HasPage("send-modal") })
 	h.onUI(func() { h.ra.testModalDone(2, "Local Draft") })
 	h.eventually("local draft kept", func() bool { return len(h.localDrafts()) == 1 })

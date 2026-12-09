@@ -177,3 +177,45 @@ func TestPrompt_drawShowsPrefixTextAndGhost(t *testing.T) {
 		t.Errorf("prompt box should be titled with its label:\n%s", out)
 	}
 }
+
+func TestPrompt_keysHookTakesKeyFirst(t *testing.T) {
+	skin, _ := ui.LoadSkin("")
+	p := ui.NewPrompt(skin)
+	var hooked []tcell.Key
+	done := 0
+	p.Open(ui.PromptConfig{
+		Label: "To",
+		Keys: func(ev *tcell.EventKey) bool {
+			hooked = append(hooked, ev.Key())
+			return ev.Key() == tcell.KeyDown || ev.Key() == tcell.KeyEnter
+		},
+		OnDone: func(string, bool) { done++ },
+	})
+	pressKey(p, tcell.KeyDown)
+	pressKey(p, tcell.KeyEnter)
+	typeText(p, "a")
+	if done != 0 {
+		t.Errorf("Enter taken by the hook still finished the prompt")
+	}
+	if p.Text() != "a" {
+		t.Errorf("a key the hook left was not typed: %q", p.Text())
+	}
+	if len(hooked) != 3 {
+		t.Errorf("hook saw %d keys, want 3", len(hooked))
+	}
+}
+
+func TestPrompt_setInputRunsOnChange(t *testing.T) {
+	p, rec := openPrompt(nil)
+	p.SetInput("bob@x.io, ")
+	if p.Text() != "bob@x.io, " {
+		t.Errorf("Text() = %q", p.Text())
+	}
+	if strings.Join(rec.changes, "|") != "bob@x.io, " {
+		t.Errorf("OnChange calls = %v", rec.changes)
+	}
+	typeText(p, "c")
+	if p.Text() != "bob@x.io, c" {
+		t.Errorf("typing after SetInput = %q", p.Text())
+	}
+}

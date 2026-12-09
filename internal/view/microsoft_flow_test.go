@@ -127,7 +127,7 @@ func TestMicrosoftFlow_sendingASyncedDraftDeletesItsServerDraft(t *testing.T) {
 		return h.ra.currentFolder != nil && h.ra.currentFolder.Name == "INBOX"
 	})
 	h.onUI(func() { h.ra.uiApp.SetFocus(h.ra.maillist) })
-	h.key('c')
+	h.compose("")
 	h.eventually("send prompt", func() bool { return h.ra.uiApp.Pages.HasPage("send-modal") })
 	h.onUI(func() { h.ra.testModalDone(1, "Server Draft") })
 	h.eventually("draft uploaded", func() bool {

@@ -20,6 +20,9 @@ type PromptConfig struct {
 	OnChange func(text string)                // after every edit; may be nil
 	OnDone   func(text string, accepted bool) // Enter → accepted true; Esc → false; may be nil
 	Initial  string                           // the text it opens with, edited from its end
+	// Keys sees every key first; true means it handled the key and the
+	// prompt does nothing more with it. May be nil.
+	Keys func(event *tcell.EventKey) bool
 }
 
 // Prompt is a one-line input with inline ghost-text completion, in the style
@@ -54,6 +57,12 @@ func (p *Prompt) Open(cfg PromptConfig) {
 // Text returns what has been typed.
 func (p *Prompt) Text() string { return string(p.text) }
 
+// SetInput replaces what has been typed, as if the user had typed it.
+func (p *Prompt) SetInput(s string) {
+	p.text = append(p.text[:0], []rune(s)...)
+	p.changed()
+}
+
 // Ghost returns the dim completion remainder currently offered, or "".
 func (p *Prompt) Ghost() string {
 	if p.cfg.Suggest == nil || len(p.text) == 0 {
@@ -84,6 +93,9 @@ func (p *Prompt) changed() {
 // InputHandler handles every key itself: nothing is passed on.
 func (p *Prompt) InputHandler() func(event *tcell.EventKey, setFocus func(p tview.Primitive)) {
 	return p.WrapInputHandler(func(event *tcell.EventKey, _ func(tview.Primitive)) {
+		if p.cfg.Keys != nil && p.cfg.Keys(event) {
+			return
+		}
 		switch event.Key() {
 		case tcell.KeyRune:
 			p.text = append(p.text, event.Rune())

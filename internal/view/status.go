@@ -62,7 +62,13 @@ func statusLine(st msync.AccountStatus, known bool) (text, role string) {
 	case msync.StateConnected:
 		return "● connected", "flash_ok"
 	case msync.StateFailed:
+		if st.Offline {
+			return "✗ offline · waiting for network", "flash_err"
+		}
 		text = "✗ " + shortReason(st.Err)
+		if st.GaveUp {
+			return text + " · stopped, S retries", "flash_err"
+		}
 		if st.RetryIn > 0 {
 			// The delay as reported when the attempt failed, not a live countdown.
 			text += fmt.Sprintf(" · retry in %ds", int(math.Ceil(st.RetryIn.Seconds())))
@@ -74,8 +80,14 @@ func statusLine(st msync.AccountStatus, known bool) (text, role string) {
 }
 
 // retryInText is used in log lines.
-func retryInText(d time.Duration) string {
-	if d <= 0 {
+func retryInText(st msync.AccountStatus) string {
+	d := st.RetryIn
+	switch {
+	case st.Offline:
+		return "offline, retries when the network is back"
+	case st.GaveUp:
+		return fmt.Sprintf("stopped after %d tries", msync.MaxAttempts)
+	case d <= 0:
 		return "no automatic retry"
 	}
 	return "retry in " + d.Round(time.Second).String()
