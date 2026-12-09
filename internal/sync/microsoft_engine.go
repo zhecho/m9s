@@ -320,20 +320,35 @@ func (e *MicrosoftEngine) Move(ctx context.Context, folder, id, dest string) err
 	if destID == "" {
 		return fmt.Errorf("no folder %q on this account", dest)
 	}
+	rows := e.rowsOf(folder, []string{id})
 	if _, err := e.api.Move(ctx, id, destID); err != nil {
 		return err
 	}
-	e.moveRows(folder, []string{id}, dest)
+	e.moveRows(folder, []string{id}, rows, dest)
 	return nil
 }
 
-// moveRows shows a move at once: the rows leave folder and, when dest is
-// synced, appear there. The next poll confirms it.
-func (e *MicrosoftEngine) moveRows(folder string, ids []string, dest string) {
+// rowsOf are the stored rows of ids in folder, read before they are moved
+// on the server: once they are, a poll may drop them from folder at any
+// moment, and moveRows would have nothing to show in the destination.
+func (e *MicrosoftEngine) rowsOf(folder string, ids []string) map[string]*mail.Envelope {
+	rows := make(map[string]*mail.Envelope, len(ids))
+	for _, id := range ids {
+		if env, ok := e.store.Envelope(e.cfg.Name, folder, id); ok {
+			rows[id] = env
+		}
+	}
+	return rows
+}
+
+// moveRows shows a move at once: the rows of ids leave folder and, when
+// dest is synced, appear there, from rows (rowsOf before the move). The
+// next poll confirms it.
+func (e *MicrosoftEngine) moveRows(folder string, ids []string, rows map[string]*mail.Envelope, dest string) {
 	defer kick(e.pollKick)
 	var envs []*mail.Envelope
 	for _, id := range ids {
-		if env, ok := e.store.Envelope(e.cfg.Name, folder, id); ok {
+		if env := rows[id]; env != nil {
 			env.Flags = slices.DeleteFunc(env.Flags, func(x string) bool { return x == `\Draft` })
 			envs = append(envs, env)
 		}
@@ -377,6 +392,7 @@ func (e *MicrosoftEngine) MoveToTrashMany(ctx context.Context, folder string, id
 		return failed
 	}
 	for part := range slices.Chunk(ids, graph.BatchMax) {
+		rows := e.rowsOf(folder, part)
 		var moved []string
 		for i, err := range e.api.MoveAll(ctx, part, trash) {
 			if err != nil {
@@ -386,7 +402,7 @@ func (e *MicrosoftEngine) MoveToTrashMany(ctx context.Context, folder string, id
 			}
 		}
 		if len(moved) > 0 {
-			e.moveRows(folder, moved, msTrash)
+			e.moveRows(folder, moved, rows, msTrash)
 		}
 		progress(len(part))
 	}
@@ -530,10 +546,11 @@ func (e *MicrosoftEngine) SaveDraft(ctx context.Context, raw []byte, replaces st
 // Deleted Items.
 func (e *MicrosoftEngine) TrashDraftCopy(ctx context.Context, id string) error {
 	defer kick(e.pollKick)
+	rows := e.rowsOf(msDrafts, []string{id})
 	if _, err := e.api.Move(ctx, id, "deleteditems"); err != nil && !errors.Is(err, graph.ErrNotFound) {
 		return err
 	}
-	e.moveRows(msDrafts, []string{id}, msTrash)
+	e.moveRows(msDrafts, []string{id}, rows, msTrash)
 	return nil
 }
 
