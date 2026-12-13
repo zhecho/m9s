@@ -78,7 +78,7 @@ func helpSections(km ui.KeyMap) []helpSection {
 			{k(ui.ActionOpenAttachment), "Open attachment"},
 			{k(ui.ActionStar), "Star"},
 			{k(ui.ActionArchive), "Archive"},
-			{k(ui.ActionLabels), "Labels (Gmail)"},
+			{k(ui.ActionLabels), "Labels / categories"},
 		}},
 		{"SELECTION", []helpEntry{
 			{k(ui.ActionMark), "Select / unselect"},
